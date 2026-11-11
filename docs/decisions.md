@@ -32,3 +32,61 @@
 
 - 状态：已决定
 - 决策：通过模型适配层接入模型；首期选择一个稳定供应商，预留多供应商扩展；密钥仅保存在后端。
+
+## ADR-007：PostgreSQL ORM 与迁移工具
+
+- 状态：已决定（BE-03）
+- 决策：数据库使用 PostgreSQL 17；ORM 与迁移工具使用 Prisma 7.10.1（`prisma-client` 生成器 + `@prisma/adapter-pg` 驱动适配器 + `pg` 连接池）；schema 与 migrations 统一由 Prisma 管理，不引入第二个 ORM。
+
+### 选择理由
+
+1. **与现有技术栈兼容**：Prisma 7.10.1 要求 Node.js ^20.19 / ^22.12 / >=24.0（本工程使用 Node 24 LTS，`engines` 要求 ≥ 22.13.0）、TypeScript ≥ 5.4（本工程 6.0.3），已在本仓库实际安装、生成 Client、连接 PostgreSQL 17 并执行迁移验证。
+2. **schema 与迁移同一套工具**：`schema.prisma` 是唯一模型来源，`prisma migrate` 负责创建、应用、查询状态和重置，避免 ORM 自动同步 schema 与手工 SQL 迁移并存。
+3. **迁移工作流完整**：`migrate dev`、`migrate deploy`、`migrate status`、`migrate reset` 覆盖开发、预发布和生产要求。
+4. **类型安全**：生成强类型 Client，配合 NestJS 的 `DatabaseService` 做统一连接与生命周期管理。
+5. **事务能力**：支持交互式事务与嵌套事务，后续答题幂等、任务快照等场景可直接使用。
+6. **驱动适配器模式**：Prisma 7 使用 `@prisma/adapter-pg` 和成熟 `pg` 连接池，连接池参数、超时和关闭行为可控，便于健康检查与优雅停机。
+7. **测试友好**：可用独立 `TEST_DATABASE_URL` 运行真实 PostgreSQL 集成测试，不依赖 mock ORM。
+
+### 放弃其他方案的原因
+
+- **TypeORM**：与 NestJS 集成成熟，但装饰器实体模型与 Prisma 相比更依赖运行时元数据；迁移与 schema 同步的边界更易被误用（`synchronize`），且需要额外维护实体/DTO 映射。
+- **Drizzle ORM**：类型推导与 SQL 可读性好，但缺少与 Prisma `migrate status` 对等的内置状态查询能力，迁移工作流需要更多自建脚本。
+- **Sequelize**：TypeScript 类型体验与 NestJS 生态弱于 Prisma/TypeORM，迁移与事务 API 较旧。
+- **MikroORM**：功能完整但团队熟悉度与生态规模较小，不利于后续招聘与维护。
+- **原生 `pg` + 手写 SQL**：缺少 schema 版本化与类型安全，不满足本阶段“可重复迁移工作流”的目标。
+
+### 连接方式
+
+- 运行时连接串仅从环境变量 `DATABASE_URL` 读取，经 `AppConfigService.databaseUrl` 注入 `DatabaseService`，业务代码不得直接读取 `process.env`。
+- `DatabaseService` 创建唯一的 Prisma Client（`@prisma/adapter-pg` + `pg` Pool，默认 pool max=10、连接超时 5s），启动时执行 `$connect()` 和只读 `SELECT 1` 验证；关闭时 `$disconnect()`。
+- `staging` / `production` 缺少 `DATABASE_URL` 时启动校验失败；`development` / `test` 允许缺失，但会明确记录警告且 readiness 返回 503（数据库功能视为未启用）。
+- 测试使用独立 `TEST_DATABASE_URL`，仅限本地且数据库名以 `_test` 结尾。
+
+### 迁移命令
+
+| 场景 | 命令 |
+| --- | --- |
+| 生成 Client | `npm run db:generate` |
+| 校验 schema | `npm run db:validate` |
+| 创建/应用开发迁移 | `npm run db:migrate:dev -- --name <name>` |
+| 应用迁移（staging/production） | `npm run db:migrate:deploy` |
+| 查询迁移状态 | `npm run db:migrate:status` |
+| 本地开发重置（破坏性） | `npm run db:reset -- --confirm-local-reset` |
+| 应用测试库迁移 | `npm run db:test:setup` |
+| 数据库集成测试 | `npm run test:db` |
+
+### 测试策略
+
+- 使用真实 PostgreSQL 17 与独立 `studyontv_test` 数据库，不使用 mock ORM。
+- `db-test-setup` 在连接前校验 `TEST_DATABASE_URL` 必须为 localhost/loopback 且数据库名以 `_test` 结尾；`production/staging` 直接拒绝。
+- 集成测试覆盖：真实连接、baseline migration 已应用、最小读写、liveness/readiness、连接失败健康检查、应用关闭释放连接、测试数据清理。
+- HTTP e2e 测试不依赖数据库：`DATABASE_URL` 置空时应用仍可启动，readiness 返回 503。
+
+### 已知限制
+
+1. BE-03 不创建任何业务表；`schema.prisma` 当前为空模型，仅有一个空的 baseline migration 和 Prisma 自动维护的 `_prisma_migrations` 元数据表。
+2. Prisma 7 的 `prisma-client` 生成器输出到 `src/generated/prisma`，该目录被 Git 忽略，需要在安装/构建/测试前执行 `prisma generate`（已通过 npm 脚本自动触发）。
+3. `prisma migrate dev` 需要数据库账号具备创建 shadow database 的权限（`CREATEDB`）；仅用于本地/测试。
+4. 当前仓库无 CI，数据库集成测试需在具备 PostgreSQL（Docker Compose 或本地实例）的环境执行。
+5. 未采用 Prisma 8 RC；升级需单独评估并遵循迁移指南。

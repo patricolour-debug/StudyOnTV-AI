@@ -34,4 +34,12 @@ export class AppConfigService {
   get isProduction(): boolean {
     return this.nodeEnv === 'production';
   }
+
+  get databaseUrl(): string | undefined {
+    return this.get('DATABASE_URL');
+  }
+
+  get isDatabaseConfigured(): boolean {
+    return this.databaseUrl !== undefined;
+  }
 }

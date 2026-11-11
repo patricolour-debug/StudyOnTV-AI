@@ -18,6 +18,7 @@ export function configureApp(app: INestApplication): INestApplication {
 
   app.setGlobalPrefix(config.apiPrefix);
   app.useLogger(app.get(JsonLogger));
+  app.enableShutdownHooks();
   app.use(requestIdMiddleware.use.bind(requestIdMiddleware));
   app.use(requestLoggingMiddleware.use.bind(requestLoggingMiddleware));
 

@@ -1,0 +1,14 @@
+// StudyOnTV AI database schema.
+//
+// BE-03 only establishes the PostgreSQL connection and migration workflow.
+// Business models (users, families, children, devices, ...) are intentionally
+// not defined yet; they will be added by their own issues.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}

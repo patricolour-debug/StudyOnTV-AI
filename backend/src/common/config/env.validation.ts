@@ -46,6 +46,10 @@ export class EnvironmentVariables {
 
   @IsOptional()
   @IsString()
+  @Matches(/^postgres(ql)?:\/\/\S+$/i, {
+    message:
+      'DATABASE_URL must be a valid PostgreSQL connection string (postgresql:// or postgres://)',
+  })
   DATABASE_URL?: string;
 
   @IsOptional()
@@ -160,6 +164,19 @@ export function validateEnvironment(
   if (errors.length > 0) {
     throw new EnvironmentValidationError(
       `Invalid environment configuration:\n${formatValidationErrors(errors).join('\n')}`,
+    );
+  }
+
+  // The database is mandatory outside local development/test environments.
+  // Empty credentials are otherwise allowed so that automated tests can boot
+  // the application without a PostgreSQL instance.
+  if (
+    (instance.NODE_ENV === 'production' || instance.NODE_ENV === 'staging') &&
+    !instance.DATABASE_URL
+  ) {
+    throw new EnvironmentValidationError(
+      'Invalid environment configuration:\n' +
+        '  - DATABASE_URL: DATABASE_URL is required when NODE_ENV is production or staging',
     );
   }
 
