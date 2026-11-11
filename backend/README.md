@@ -2,20 +2,22 @@
 
 StudyOnTV AI 面向中国大陆家庭，提供「AI 出题 → 题库 → 学习任务 → 多终端答题 → 自动批改 → 学习报告」的闭环。本目录是其后端服务，采用 NestJS + TypeScript 的模块化单体架构，通过 REST + JSON 为微信小程序和 Android TV / 手机 / 平板提供 API。
 
-> 当前阶段：BE-01 工程初始化。工程可以安装、启动、构建、测试，**尚未实现任何业务功能**。产品与技术约束以仓库根目录 `docs/` 下的文档为准。
+> 当前阶段：BE-02 横切基础能力（集中配置、全局请求校验、统一成功响应、统一异常与错误码、request_id、结构化日志与脱敏）。**尚未实现任何业务功能**，业务模块目录仍为占位。
 
 ## 技术栈
 
-| 类别     | 选型                            | 当前版本                                         |
-| -------- | ------------------------------- | ------------------------------------------------ |
-| 运行时   | Node.js（LTS）                  | 24.21.0（推荐 24 LTS；`engines` 要求 ≥ 22.13.0） |
-| 包管理   | npm                             | 11.19.0（`engines` 要求 ≥ 10.9.0）               |
-| 框架     | NestJS                          | 12.4.2                                           |
-| 语言     | TypeScript                      | 6.0.3（严格模式）                                |
-| 测试     | Vitest                          | 4.1.12                                           |
-| 代码检查 | ESLint + typescript-eslint      | 10.14.0 / 8.72.2                                 |
-| 格式化   | Prettier                        | 3.9.10                                           |
-| API 风格 | REST + JSON，全局前缀 `/api/v1` | —                                                |
+| 类别     | 选型                                | 当前版本                                         |
+| -------- | ----------------------------------- | ------------------------------------------------ |
+| 运行时   | Node.js（LTS）                      | 24.21.0（推荐 24 LTS；`engines` 要求 ≥ 22.13.0） |
+| 包管理   | npm                                 | 11.19.0（`engines` 要求 ≥ 10.9.0）               |
+| 框架     | NestJS                              | 12.4.2                                           |
+| 配置     | `@nestjs/config`                    | 12.1.1                                           |
+| 校验     | class-validator / class-transformer | 0.15.1 / 0.5.1                                   |
+| 语言     | TypeScript                          | 6.0.3（严格模式）                                |
+| 测试     | Vitest                              | 4.1.12                                           |
+| 代码检查 | ESLint + typescript-eslint          | 10.14.0 / 8.72.2                                 |
+| 格式化   | Prettier                            | 3.9.10                                           |
+| API 风格 | REST + JSON，全局前缀 `/api/v1`     | —                                                |
 
 计划接入但本阶段未安装：PostgreSQL、Redis、BullMQ、微信登录、JWT 认证、AI 模型适配层。版本以 `package.json` 和 `package-lock.json` 为准。
 
@@ -32,7 +34,7 @@ cd backend
 npm install
 ```
 
-## 环境变量
+## 环境变量与配置管理
 
 1. 复制模板并按需填写本地值：
 
@@ -40,39 +42,59 @@ npm install
    cp .env.example .env
    ```
 
-2. `.env` 已被 `.gitignore` 排除，**禁止提交真实密钥、数据库密码、微信凭据或 AI Key**。仓库中只保留变量名和空值示例 `.env.example`。
+2. `.env` 已被 `.gitignore` 排除，**禁止提交真实密钥、数据库密码、微信凭据或 AI Key**。仓库中只保留变量名、说明和非敏感示例值 `.env.example`。
 
-3. 本阶段应用只读取以下两个变量（均有默认值）：
+3. 启动时加载顺序（优先级从高到低）：
 
-   | 变量         | 默认值   | 说明                            |
-   | ------------ | -------- | ------------------------------- |
-   | `PORT`       | `3000`   | HTTP 监听端口                   |
-   | `API_PREFIX` | `api/v1` | 全局 API 前缀（可省略首尾 `/`） |
+   | 优先级 | 来源                                             |
+   | ------ | ------------------------------------------------ |
+   | 1      | 进程环境变量（如 `PORT=4000 npm run start:dev`） |
+   | 2      | `.env.local`                                     |
+   | 3      | `.env`                                           |
+   | 4      | 代码中的默认值                                   |
 
-   其余变量（`DATABASE_URL`、`REDIS_*`、`JWT_*`、`WECHAT_*`、`AI_*`）为后续模块预留，当前不会被读取。
+   因此进程环境变量始终覆盖 `.env` 中的同名值。
 
-4. **本阶段不会自动加载 `.env` 文件**（Node.js 默认行为）。请在启动时通过进程环境变量传入，例如：
+4. 启动时校验以下配置；缺失或非法会**直接启动失败**并输出明确错误：
 
-   ```bash
-   PORT=3000 API_PREFIX=api/v1 npm run start:dev
+   | 变量         | 是否必需       | 规则                                                      |
+   | ------------ | -------------- | --------------------------------------------------------- |
+   | `NODE_ENV`   | 是（无默认值） | `development` / `test` / `staging` / `production`         |
+   | `PORT`       | 否             | 1–65535 的整数，默认 `3000`                               |
+   | `API_PREFIX` | 否             | 路由前缀，默认 `api/v1`；不得有首尾 `/`、重复 `/`、空格等 |
+
+   示例错误（不包含任何密钥或配置值）：
+
+   ```text
+   EnvironmentValidationError: Invalid environment configuration:
+     - NODE_ENV: NODE_ENV must be one of: development, test, staging, production
    ```
 
-   统一配置模块（含 `.env` 加载与校验）将在后续阶段按技术架构实现。微信、模型等真实凭据当前不需要配置。
+5. 以下变量为未启用模块预留，**允许为空，不会阻止当前服务启动**：`DATABASE_URL`、`REDIS_HOST`、`REDIS_PORT`、`JWT_ACCESS_SECRET`、`JWT_REFRESH_SECRET`、`WECHAT_APP_ID`、`WECHAT_APP_SECRET`、`AI_PROVIDER`、`AI_API_KEY`。等对应模块实际启用时，再按功能增加条件校验。
+
+6. 业务代码不得直接读取 `process.env`。配置通过 `AppConfigService` 类型安全地注入：
+
+   ```ts
+   const port = this.config.port; // number
+   const prefix = this.config.apiPrefix; // string
+   const env = this.config.nodeEnv; // 'development' | 'test' | 'staging' | 'production'
+   ```
 
 ## 开发环境启动
 
 ```bash
+cp .env.example .env   # 首次运行
 npm run start:dev
 ```
 
-启动成功后日志会输出监听地址，例如：
+启动日志为结构化 JSON（一行一条），例如：
 
-```text
-[Bootstrap] StudyOnTV AI backend is running at http://localhost:3000/api/v1
-[Bootstrap] NODE_ENV=development
+```json
+{"timestamp":"2026-11-11T06:42:10.723Z","level":"info","context":"Bootstrap","message":"StudyOnTV AI backend is running at http://localhost:3000/api/v1"}
+{"timestamp":"2026-11-11T06:42:10.723Z","level":"info","context":"Bootstrap","message":"NODE_ENV=development"}
 ```
 
-本阶段没有注册任何业务 Controller，因此访问 `/api/v1` 下的任意路径会返回 NestJS 默认的 `404`，这是预期行为。
+本阶段没有注册任何业务 Controller，因此 `/api/v1` 下的任意路径会返回统一格式的 404，这是预期行为。
 
 其他启动方式：
 
@@ -81,6 +103,100 @@ npm run start        # 非 watch 模式启动
 npm run start:debug  # 调试模式（--debug --watch）
 ```
 
+## 全局请求校验
+
+应用注册了全局 `ValidationPipe`（`src/common/validation/app-validation.pipe.ts`）：
+
+- `whitelist: true`：剥离 DTO 未声明的字段。
+- `forbidNonWhitelisted: true`：请求包含未声明字段时直接返回 400，不允许静默进入业务逻辑。
+- `transform: true`，但 `enableImplicitConversion: false`：只有显式 `@Type()` / `@Transform()` 才做类型转换。
+- 校验失败统一返回 `40000`，`details` 为字段级错误：
+
+  ```json
+  {
+    "code": 40000,
+    "message": "请求参数错误",
+    "details": [{ "field": "age", "message": "age must not be less than 3" }],
+    "request_id": "6f1c2f1e-3f7a-4c0b-9d0e-2b4a5c6d7e8f"
+  }
+  ```
+
+## 统一成功响应
+
+所有成功响应由全局 Interceptor 包装为：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": { "status": "ok" },
+  "request_id": "6f1c2f1e-3f7a-4c0b-9d0e-2b4a5c6d7e8f"
+}
+```
+
+约定：
+
+- 已是统一结构的响应不会重复包装，但 `request_id` 会绑定到当前请求。
+- 使用 `@SkipResponseWrap()` 可跳过包装，预留给未来的文件下载 / 流式响应；本阶段未实现此类接口。
+- 响应 Header `X-Request-Id` 与 `request_id` 一致。
+
+## 统一错误响应与错误码
+
+错误由全局异常过滤器统一处理：
+
+```json
+{
+  "code": 40300,
+  "message": "无权限",
+  "details": [],
+  "request_id": "6f1c2f1e-3f7a-4c0b-9d0e-2b4a5c6d7e8f"
+}
+```
+
+| code  | 含义           | 典型 HTTP 状态 |
+| ----- | -------------- | -------------- |
+| 0     | 成功           | 2xx            |
+| 40000 | 请求参数错误   | 400            |
+| 40100 | 未认证         | 401            |
+| 40300 | 无权限         | 403            |
+| 40400 | 资源不存在     | 404            |
+| 40900 | 资源冲突       | 409            |
+| 42200 | 业务校验失败   | 422            |
+| 42900 | 请求过于频繁   | 429            |
+| 50000 | 服务器内部错误 | 5xx            |
+
+- 4xx 保留异常提供的安全消息；5xx 与未处理异常统一返回 `50000 / 服务器内部错误`。
+- 响应中不会包含堆栈、SQL、数据库连接信息、内部文件路径、API Key 或环境变量中的密钥。
+- 业务异常可继承 `AppException` 并携带可公开展示的 `details`。
+
+## request_id
+
+- 客户端可传入 `X-Request-Id`；仅接受 8–128 位、由 `A-Z a-z 0-9 . _ : -` 组成的值。
+- 不合法、过长或包含空白/控制字符的值会被忽略，由服务端生成 UUID。
+- 服务端在响应 Header `X-Request-Id` 中返回最终值，并写入成功/错误响应体。
+- 同一请求的访问日志、异常日志通过 `AsyncLocalStorage` 自动关联同一个 `request_id`。
+
+## 日志与脱敏
+
+日志采用 JSON Lines（一行一个 JSON 对象），由 `JsonLogger` 输出。基础字段：
+
+| 字段                                                            | 说明                                                  |
+| --------------------------------------------------------------- | ----------------------------------------------------- |
+| `timestamp`                                                     | ISO 8601 时间                                         |
+| `level`                                                         | `debug` / `info` / `warn` / `error` / `verbose`       |
+| `context`                                                       | 日志来源（如 `HTTP`、`ExceptionFilter`、`Bootstrap`） |
+| `request_id`                                                    | 当前请求标识（请求上下文内自动注入）                  |
+| `message`                                                       | 日志内容                                              |
+| `method` / `path` / `status_code` / `duration_ms` / `client_ip` | 请求完成日志字段                                      |
+
+脱敏约定：
+
+- 不记录完整请求体、响应体、请求头或查询字符串；访问日志的 `path` 不含 `?query`。
+- 敏感键名（`Authorization`、`Cookie`、`password`、`*token*`、`*secret*`、`apiKey`、`code`、`wx_code`、`DATABASE_URL`、设备凭证等）统一替换为 `***`。
+- 字符串中的 `Bearer` Token、JWT、`sk-*` API Key、数据库连接串凭据、`password=...` 等模式会被掩码。
+- 换行等控制字符会被移除，防止日志注入。
+- 内部错误堆栈仅在服务端 5xx 日志中保留，且经过同一套脱敏；不会返回给客户端。
+
 ## 构建与生产运行
 
 ```bash
@@ -88,32 +204,35 @@ npm run build        # 编译到 dist/
 npm run start:prod   # node dist/main.js
 ```
 
-构建产物为 ESM（`package.json` 中 `"type": "module"`），入口文件为 `dist/main.js`。
+构建产物为 ESM（`package.json` 中 `"type": "module"`），入口文件为 `dist/main.js`。生产环境必须显式设置 `NODE_ENV=production`。
 
 ## 测试
 
 ```bash
-npm test             # 运行单元测试
+npm test             # 单元测试
 npm run test:watch   # watch 模式
-npm run test:cov     # 运行测试并生成覆盖率报告（coverage/）
-npm run test:e2e     # 运行端到端测试（启动真实 Nest 应用）
+npm run test:cov     # 覆盖率（coverage/）
+npm run test:e2e     # 端到端测试（真实启动 Nest 应用）
 ```
 
-当前测试覆盖：
+覆盖范围：
 
-- `AppModule` 能正常实例化（`src/app.module.spec.ts`）。
-- `PORT` / `API_PREFIX` 的默认值、合法值解析与非法值校验（`src/common/config/app-config.spec.ts`）。
-- 应用能在 `/api/v1` 前缀下提供路由、且前缀外不可访问（`test/app.e2e-spec.ts`，使用测试专用探针 Controller，不暴露业务接口）。
+- 配置：默认值、合法 PORT、非法 PORT / API_PREFIX / NODE_ENV、缺失必需配置、预留凭据为空不阻塞启动、`.env` 加载与优先级。
+- 校验：合法 DTO、缺少字段、类型错误、长度/范围、枚举、数组、嵌套对象、未声明字段。
+- 响应：统一成功结构、空数据、已封装响应不重复包装、`@SkipResponseWrap`、`X-Request-Id`。
+- 异常：400/401/403/404/409/422/429/500 映射、未知路由、未处理异常、无堆栈/密钥泄漏。
+- request_id：透传、非法值替换、响应 Header 与日志关联。
+- 日志：结构化字段、查询串/请求头/请求体不落盘、异常脱敏、日志注入防护。
 
-测试不依赖数据库、Redis、微信凭据或 AI Key。
+测试专用 Controller / DTO 仅位于 `test/support/`，不会注册到生产应用。测试不依赖数据库、Redis、微信凭据或 AI Key。
 
 ## 代码检查与格式化
 
 ```bash
 npm run lint         # ESLint 检查 src/ 与 test/
 npm run lint:fix     # 自动修复可修复问题
-npm run format       # Prettier 格式化（遵循 .prettierrc / .prettierignore）
-npm run format:check # 只检查格式，不写入
+npm run format       # Prettier 格式化
+npm run format:check # 只检查格式
 ```
 
 ## 目录结构
@@ -121,40 +240,27 @@ npm run format:check # 只检查格式，不写入
 ```text
 backend/
 ├── src/
-│   ├── main.ts                 # 应用入口：创建应用、应用全局配置、监听端口
-│   ├── app.module.ts           # 根模块（后续注册各业务模块）
-│   ├── app.setup.ts            # 共享 HTTP 配置（全局前缀），供入口与 e2e 复用
-│   ├── modules/                # 业务模块（本阶段仅占位目录）
-│   │   ├── auth/
-│   │   ├── users/
-│   │   ├── families/
-│   │   ├── children/
-│   │   ├── devices/
-│   │   ├── device-pairing/
-│   │   ├── question-banks/
-│   │   ├── questions/
-│   │   ├── ai/
-│   │   ├── learning-tasks/
-│   │   ├── answers/
-│   │   ├── reports/
-│   │   ├── notifications/
-│   │   └── audit/
-│   ├── common/                 # 通用能力（本阶段仅 config 有实现）
-│   │   ├── auth/
-│   │   ├── database/
-│   │   ├── errors/
-│   │   ├── idempotency/
-│   │   ├── logging/
-│   │   ├── pagination/
-│   │   └── config/             # 运行时配置（PORT、API_PREFIX）
-│   └── workers/                # 异步任务（本阶段仅占位目录）
+│   ├── main.ts                     # 入口：创建应用、加载配置、监听端口
+│   ├── app.module.ts               # 根模块：注册全局管道/拦截器/过滤器
+│   ├── app.setup.ts                # 共享 HTTP 配置（前缀、日志、请求中间件）
+│   ├── common/
+│   │   ├── config/                 # 配置模块、校验、类型安全访问
+│   │   ├── errors/                 # 错误码、AppException、全局异常过滤器
+│   │   ├── http/                   # 统一响应结构、响应拦截器
+│   │   ├── logging/                # JSON Logger、request_id、访问日志、脱敏
+│   │   ├── validation/             # 全局 ValidationPipe
+│   │   ├── auth/ database/ idempotency/ pagination/   # 后续阶段占位
+│   ├── modules/                    # 业务模块占位（本阶段不实现）
+│   │   ├── auth/ users/ families/ children/ devices/ device-pairing/
+│   │   ├── question-banks/ questions/ ai/ learning-tasks/ answers/
+│   │   └── reports/ notifications/ audit/
+│   └── workers/                    # 异步任务占位
 │       ├── ai-generation/
 │       └── report-generation/
-├── test/                       # 端到端测试
-├── .env.example                # 环境变量模板（只含变量名与空值）
-├── .gitignore                  # 依赖、构建产物与本地环境文件
-├── .nvmrc                      # Node.js 版本
-├── eslint.config.mjs           # ESLint flat config
+├── test/                           # e2e 测试与测试专用 Controller/DTO
+├── .env.example
+├── .gitignore / .prettierignore / .nvmrc / .gitattributes
+├── eslint.config.mjs
 ├── nest-cli.json
 ├── package.json / package-lock.json
 ├── tsconfig.json / tsconfig.build.json
@@ -162,13 +268,11 @@ backend/
 └── README.md
 ```
 
-各业务模块目录中的 `.gitkeep` 仅用于保留空目录，不代表模块已实现。
+业务模块目录中的 `.gitkeep` 仅用于保留空目录，不代表模块已实现。
 
 ## 当前阶段与未实现功能
 
-本阶段（GitHub Issue [#1](https://github.com/patricolour-debug/StudyOnTV-AI/issues/1)）只完成工程初始化：可运行、可构建、可测试的 NestJS 骨架，`/api/v1` 全局前缀，环境变量模板，代码检查、格式化与测试工具链。
-
-以下功能**明确未实现**，将由后续阶段按技术架构推进：
+BE-02（GitHub Issue [#2](https://github.com/patricolour-debug/StudyOnTV-AI/issues/2)）只完成横切基础能力。以下功能**明确未实现**：
 
 - 数据库接入与迁移（PostgreSQL）、Redis、BullMQ。
 - 微信登录、JWT 签发/刷新/轮换、会话与权限守卫。
@@ -176,7 +280,7 @@ backend/
 - AI 出题、结构化校验、题库与题目管理。
 - 学习任务、答题、自动批改、报告与通知。
 - 微信小程序、Android 客户端、管理后台与会员支付。
-- 统一响应格式、错误码、分页、请求日志、限流等公共能力（`src/common/` 下仅保留占位目录）。
+- 统一响应的 OpenAPI 文档、限流、幂等、分页等后续能力。
 
 产品与技术约束请阅读仓库根目录文档：
 
@@ -190,5 +294,6 @@ backend/
 ## 安全约定
 
 - 仓库只提交 `.env.example`，不提交 `.env`、真实密钥、账号密码或用户隐私数据。
-- 日志中不得输出 access token、refresh token、配对码、模型 API Key 等敏感内容。
+- 日志中不得输出 access token、refresh token、配对码、模型 API Key 等敏感内容；统一通过脱敏函数处理。
 - 家庭业务数据必须由服务端做归属与权限校验，不能依赖客户端隐藏。
+- 5xx 响应和未知异常只返回通用错误，不暴露内部实现细节。

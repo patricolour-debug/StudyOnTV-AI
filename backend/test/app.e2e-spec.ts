@@ -1,55 +1,53 @@
-import { Controller, Get } from '@nestjs/common';
-import type { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { AppModule } from '../src/app.module.js';
-import { configureApp } from '../src/app.setup.js';
+import { ProbeController } from './support/probe.controller.js';
+import { createTestApp, type TestAppContext } from './support/test-app.js';
 
-/**
- * Test-only controller. It exists solely to verify that the application
- * boots and that `configureApp` applies the `/api/v1` global prefix; no
- * business endpoint is exposed by this project yet.
- */
-@Controller('__probe__')
-class ProbeController {
-  @Get()
-  ping(): { status: string } {
-    return { status: 'ok' };
-  }
+interface SuccessBody {
+  code: number;
+  message: string;
+  data: unknown;
+  request_id: string;
 }
 
 describe('Application bootstrap (e2e)', () => {
-  let app: INestApplication<App>;
+  let ctx: TestAppContext;
 
   beforeAll(async () => {
-    const moduleFixture = await Test.createTestingModule({
-      imports: [AppModule],
-      controllers: [ProbeController],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    configureApp(app);
-    await app.init();
+    ctx = await createTestApp([ProbeController]);
   });
 
   afterAll(async () => {
-    await app.close();
+    await ctx.app.close();
   });
 
   it('instantiates the NestJS application', () => {
-    expect(app).toBeDefined();
+    expect(ctx.app).toBeDefined();
   });
 
   it('serves routes under the /api/v1 prefix', async () => {
-    await request(app.getHttpServer())
-      .get('/api/v1/__probe__')
-      .expect(200)
-      .expect({ status: 'ok' });
+    const response = await request(ctx.app.getHttpServer() as App)
+      .get('/api/v1/__probe__/ok')
+      .expect(200);
+
+    const body = response.body as SuccessBody;
+    expect(body.code).toBe(0);
+    expect(body.data).toEqual({ status: 'ok' });
   });
 
   it('does not serve routes outside the prefix', async () => {
-    await request(app.getHttpServer()).get('/__probe__').expect(404);
+    await request(ctx.app.getHttpServer() as App)
+      .get('/__probe__/ok')
+      .expect(404);
+  });
+
+  it('returns the request id header', async () => {
+    const response = await request(ctx.app.getHttpServer() as App)
+      .get('/api/v1/__probe__/ok')
+      .expect(200);
+
+    const body = response.body as SuccessBody;
+    expect(response.headers['x-request-id']).toBe(body.request_id);
   });
 });

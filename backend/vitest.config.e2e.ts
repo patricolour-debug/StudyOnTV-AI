@@ -5,5 +5,6 @@ export default defineConfig({
   test: {
     root: './',
     include: ['test/**/*.e2e-spec.ts'],
+    setupFiles: ['./test/setup-env.ts'],
   },
 });
