@@ -1,0 +1,5 @@
+-- Baseline migration for StudyOnTV AI.
+--
+-- BE-03 establishes the database and migration workflow only. No business
+-- tables are created in this issue; feature issues will add their own models
+-- and migrations.

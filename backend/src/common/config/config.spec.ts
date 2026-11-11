@@ -115,3 +115,71 @@ describe('validateEnvironment', () => {
     expect(message).not.toContain(secret);
   });
 });
+
+describe('DATABASE_URL validation', () => {
+  it('accepts valid PostgreSQL connection strings', () => {
+    const config = validateEnvironment({
+      NODE_ENV: 'test',
+      DATABASE_URL: 'postgresql://user:pass@127.0.0.1:5432/studyontv_test',
+    });
+    expect(config.DATABASE_URL).toBe(
+      'postgresql://user:pass@127.0.0.1:5432/studyontv_test',
+    );
+
+    expect(
+      validateEnvironment({
+        NODE_ENV: 'test',
+        DATABASE_URL: 'postgres://user:pass@localhost/app',
+      }).DATABASE_URL,
+    ).toBe('postgres://user:pass@localhost/app');
+  });
+
+  it.each(['mysql://user:pass@localhost/app', 'not-a-url', 'postgresql://'])(
+    'rejects the invalid DATABASE_URL "%s"',
+    (value) => {
+      expect(() =>
+        validateEnvironment({ NODE_ENV: 'test', DATABASE_URL: value }),
+      ).toThrow(/DATABASE_URL/);
+    },
+  );
+
+  it.each(['production', 'staging'] as const)(
+    'requires DATABASE_URL when NODE_ENV is %s',
+    (nodeEnv) => {
+      expect(() => validateEnvironment({ NODE_ENV: nodeEnv })).toThrow(
+        /DATABASE_URL/,
+      );
+
+      expect(
+        validateEnvironment({
+          NODE_ENV: nodeEnv,
+          DATABASE_URL: 'postgresql://user:pass@db.internal:5432/app',
+        }).DATABASE_URL,
+      ).toBe('postgresql://user:pass@db.internal:5432/app');
+    },
+  );
+
+  it('allows a missing DATABASE_URL in development and test', () => {
+    expect(
+      validateEnvironment({ NODE_ENV: 'development' }).DATABASE_URL,
+    ).toBeUndefined();
+    expect(
+      validateEnvironment({ NODE_ENV: 'test' }).DATABASE_URL,
+    ).toBeUndefined();
+  });
+
+  it('does not echo credentials from an invalid DATABASE_URL', () => {
+    let message = '';
+    try {
+      validateEnvironment({
+        NODE_ENV: 'test',
+        DATABASE_URL: 'mysql://admin:super-secret-password@db/app',
+      });
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+
+    expect(message).toContain('DATABASE_URL');
+    expect(message).not.toContain('super-secret-password');
+  });
+});

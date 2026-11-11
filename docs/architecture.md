@@ -542,6 +542,14 @@ erDiagram
 - 外键和级联删除策略必须显式定义；儿童和答题数据删除应遵守产品保留与法律要求，不随意级联销毁审计证据。
 - 题目、答案、任务快照中的 JSONB 需由应用层 Schema 版本控制，不能把所有关系字段都塞进 JSON。
 
+### 8.4 ORM 与迁移工具
+
+- 使用 Prisma 7（`prisma-client` 生成器 + `@prisma/adapter-pg` + `pg`）作为唯一 ORM；schema 与 migrations 统一由 Prisma Migrate 管理（ADR-007）。
+- 统一通过 `DatabaseService` 管理连接池与 Prisma Client，应用启动时验证连接、关闭时释放；业务模块不得自行创建数据库连接。
+- 仅允许通过版本化 migration 变更 schema；staging/production 只执行 `migrate deploy`，本地开发重置需通过安全脚本显式确认。
+- 数据库健康检查区分 liveness 与 readiness；readiness 使用只读查询探测 PostgreSQL，不返回连接串或内部错误。
+- 业务表由各自 Issue 逐步引入；BE-03 仅建立空 schema、baseline migration 和数据库基础设施。
+
 ---
 
 ## 9. API 规范与接口安全

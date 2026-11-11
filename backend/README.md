@@ -2,24 +2,26 @@
 
 StudyOnTV AI 面向中国大陆家庭，提供「AI 出题 → 题库 → 学习任务 → 多终端答题 → 自动批改 → 学习报告」的闭环。本目录是其后端服务，采用 NestJS + TypeScript 的模块化单体架构，通过 REST + JSON 为微信小程序和 Android TV / 手机 / 平板提供 API。
 
-> 当前阶段：BE-02 横切基础能力（集中配置、全局请求校验、统一成功响应、统一异常与错误码、request_id、结构化日志与脱敏）。**尚未实现任何业务功能**，业务模块目录仍为占位。
+> 当前阶段：BE-03 PostgreSQL 与数据库迁移基础设施（Prisma 7、统一 DatabaseService、迁移工作流、健康检查与真实数据库集成测试）。**尚未实现任何业务功能**，数据库中没有业务表，业务模块目录仍为占位。
 
 ## 技术栈
 
-| 类别     | 选型                                | 当前版本                                         |
-| -------- | ----------------------------------- | ------------------------------------------------ |
-| 运行时   | Node.js（LTS）                      | 24.21.0（推荐 24 LTS；`engines` 要求 ≥ 22.13.0） |
-| 包管理   | npm                                 | 11.19.0（`engines` 要求 ≥ 10.9.0）               |
-| 框架     | NestJS                              | 12.4.2                                           |
-| 配置     | `@nestjs/config`                    | 12.1.1                                           |
-| 校验     | class-validator / class-transformer | 0.15.1 / 0.5.1                                   |
-| 语言     | TypeScript                          | 6.0.3（严格模式）                                |
-| 测试     | Vitest                              | 4.1.12                                           |
-| 代码检查 | ESLint + typescript-eslint          | 10.14.0 / 8.72.2                                 |
-| 格式化   | Prettier                            | 3.9.10                                           |
-| API 风格 | REST + JSON，全局前缀 `/api/v1`     | —                                                |
+| 类别     | 选型                                  | 当前版本                                         |
+| -------- | ------------------------------------- | ------------------------------------------------ |
+| 运行时   | Node.js（LTS）                        | 24.21.0（推荐 24 LTS；`engines` 要求 ≥ 22.13.0） |
+| 包管理   | npm                                   | 11.19.0（`engines` 要求 ≥ 10.9.0）               |
+| 框架     | NestJS                                | 12.4.2                                           |
+| 配置     | `@nestjs/config`                      | 12.1.1                                           |
+| 数据库   | PostgreSQL                            | 17（本地 Docker `postgres:17-alpine`）           |
+| ORM      | Prisma（`prisma-client` + pg 适配器） | 7.10.1                                           |
+| 校验     | class-validator / class-transformer   | 0.15.1 / 0.5.1                                   |
+| 语言     | TypeScript                            | 6.0.3（严格模式）                                |
+| 测试     | Vitest                                | 4.1.12                                           |
+| 代码检查 | ESLint + typescript-eslint            | 10.14.0 / 8.72.2                                 |
+| 格式化   | Prettier                              | 3.9.10                                           |
+| API 风格 | REST + JSON，全局前缀 `/api/v1`       | —                                                |
 
-计划接入但本阶段未安装：PostgreSQL、Redis、BullMQ、微信登录、JWT 认证、AI 模型适配层。版本以 `package.json` 和 `package-lock.json` 为准。
+计划接入但本阶段未安装：Redis、BullMQ、微信登录、JWT 认证、AI 模型适配层。版本以 `package.json` 和 `package-lock.json` 为准。
 
 ## 环境要求
 
@@ -57,11 +59,13 @@ npm install
 
 4. 启动时校验以下配置；缺失或非法会**直接启动失败**并输出明确错误：
 
-   | 变量         | 是否必需       | 规则                                                      |
-   | ------------ | -------------- | --------------------------------------------------------- |
-   | `NODE_ENV`   | 是（无默认值） | `development` / `test` / `staging` / `production`         |
-   | `PORT`       | 否             | 1–65535 的整数，默认 `3000`                               |
-   | `API_PREFIX` | 否             | 路由前缀，默认 `api/v1`；不得有首尾 `/`、重复 `/`、空格等 |
+   | 变量                | 是否必需                            | 规则                                                      |
+   | ------------------- | ----------------------------------- | --------------------------------------------------------- |
+   | `NODE_ENV`          | 是（无默认值）                      | `development` / `test` / `staging` / `production`         |
+   | `PORT`              | 否                                  | 1–65535 的整数，默认 `3000`                               |
+   | `API_PREFIX`        | 否                                  | 路由前缀，默认 `api/v1`；不得有首尾 `/`、重复 `/`、空格等 |
+   | `DATABASE_URL`      | staging / production 必需；本地可选 | `postgresql://` 或 `postgres://` 连接串                   |
+   | `TEST_DATABASE_URL` | 仅集成测试需要                      | 必须本地，数据库名以 `_test` 结尾                         |
 
    示例错误（不包含任何密钥或配置值）：
 
@@ -70,15 +74,143 @@ npm install
      - NODE_ENV: NODE_ENV must be one of: development, test, staging, production
    ```
 
-5. 以下变量为未启用模块预留，**允许为空，不会阻止当前服务启动**：`DATABASE_URL`、`REDIS_HOST`、`REDIS_PORT`、`JWT_ACCESS_SECRET`、`JWT_REFRESH_SECRET`、`WECHAT_APP_ID`、`WECHAT_APP_SECRET`、`AI_PROVIDER`、`AI_API_KEY`。等对应模块实际启用时，再按功能增加条件校验。
+5. 以下变量为未启用模块预留，**允许为空，不会阻止当前服务启动**：`REDIS_HOST`、`REDIS_PORT`、`JWT_ACCESS_SECRET`、`JWT_REFRESH_SECRET`、`WECHAT_APP_ID`、`WECHAT_APP_SECRET`、`AI_PROVIDER`、`AI_API_KEY`。等对应模块实际启用时，再按功能增加条件校验。
 
-6. 业务代码不得直接读取 `process.env`。配置通过 `AppConfigService` 类型安全地注入：
+6. `DATABASE_URL` 的缺失行为：
+
+   - `staging` / `production`：启动校验失败，应用不会在缺少数据库配置时启动。
+   - `development` / `test`：允许为空；应用仍可启动，但会明确记录警告，数据库功能禁用，`/health/ready` 返回 503。HTTP e2e 测试依赖这一行为，不需要本地数据库。
+
+7. 业务代码不得直接读取 `process.env`。配置通过 `AppConfigService` 类型安全地注入：
 
    ```ts
    const port = this.config.port; // number
    const prefix = this.config.apiPrefix; // string
    const env = this.config.nodeEnv; // 'development' | 'test' | 'staging' | 'production'
+   const databaseUrl = this.config.databaseUrl; // string | undefined
    ```
+
+## 本地 PostgreSQL 开发环境
+
+推荐使用 `infrastructure/docker-compose.yml` 启动本地 PostgreSQL 17：
+
+```bash
+# 在仓库根目录执行
+docker compose -f infrastructure/docker-compose.yml up -d
+
+# 查看容器状态 / 日志
+docker compose -f infrastructure/docker-compose.yml ps
+docker compose -f infrastructure/docker-compose.yml logs -f postgres
+
+# 停止容器（保留数据卷）
+docker compose -f infrastructure/docker-compose.yml down
+
+# 停止并删除本地数据卷（会清空本地数据，谨慎）
+docker compose -f infrastructure/docker-compose.yml down -v
+```
+
+Compose 配置说明：
+
+- 镜像固定为 `postgres:17-alpine`，数据保存在命名卷 `studyontv-postgres-data`。
+- 端口默认仅绑定 `127.0.0.1:5432`，不暴露公网。
+- 首次初始化时会创建 `studyontv_dev` 和 `studyontv_test` 两个数据库（`infrastructure/postgres/init/`）。
+- 默认用户名/密码为本地开发值，可通过环境变量或 `infrastructure/.env` 覆盖（见 `infrastructure/.env.example`）。**不要在 Compose 文件中写入任何生产凭据。**
+
+在 `backend/.env` 中配置：
+
+```dotenv
+NODE_ENV=development
+DATABASE_URL=postgresql://studyontv:studyontv_dev_password@127.0.0.1:5432/studyontv_dev
+TEST_DATABASE_URL=postgresql://studyontv:studyontv_dev_password@127.0.0.1:5432/studyontv_test
+```
+
+如不使用 Docker，可安装 PostgreSQL 17+，手动创建 `studyontv_dev` 与 `studyontv_test`，并设置相同格式的连接串。数据库账号需要具备创建 shadow database 的权限（`CREATEDB`）才能执行 `prisma migrate dev`。
+
+## 数据库访问与 ORM
+
+- ORM 使用 Prisma 7（决策见 `docs/decisions.md` ADR-007），schema 位于 `prisma/schema.prisma`，迁移位于 `prisma/migrations/`。
+- 应用只通过 `DatabaseService`（`src/common/database/database.service.ts`）访问数据库：
+
+  ```ts
+  constructor(private readonly database: DatabaseService) {}
+
+  await this.database.prisma.$queryRaw`SELECT 1`;
+  ```
+
+- `DatabaseService` 持有唯一的 Prisma Client（`@prisma/adapter-pg` + `pg` Pool），应用启动时连接并验证，关闭时释放；业务模块**不得**自行 `new PrismaClient()`。
+- 当前 `schema.prisma` 没有业务模型，仅有 baseline migration；用户、家庭、孩子、设备等表由后续 Issue 添加。
+- Prisma Client 生成到 `src/generated/prisma/`，该目录被 Git 忽略；`npm install` 之外的 `build` / `start` / `test` 脚本会自动执行 `prisma generate`。手动生成可执行 `npm run db:generate`。
+
+## 数据库迁移
+
+| 操作                             | 命令                                                |
+| -------------------------------- | --------------------------------------------------- |
+| 校验 schema                      | `npm run db:validate`                               |
+| 生成 Prisma Client               | `npm run db:generate`                               |
+| 创建并应用开发迁移               | `npm run db:migrate:dev -- --name <migration_name>` |
+| 应用迁移（staging / production） | `npm run db:migrate:deploy`                         |
+| 查询迁移状态                     | `npm run db:migrate:status`                         |
+| 应用测试库迁移                   | `npm run db:test:setup`                             |
+
+工作流：
+
+1. 修改 `prisma/schema.prisma`。
+2. 本地数据库已启动时，执行 `npm run db:migrate:dev -- --name add_something` 生成并应用迁移。
+3. 将 `prisma/migrations/` 下的迁移文件提交到 Git，不要修改已应用的迁移。
+4. 部署环境执行 `npm run db:migrate:deploy`，并使用 `npm run db:migrate:status` 验证。
+5. 空数据库可以直接执行 `migrate deploy` 应用全部迁移（已用 baseline migration 验证）；重复执行不会重复应用。
+
+staging / production **只允许**执行 `db:migrate:deploy`；不得执行 `migrate dev` 或 `db:reset`。
+
+## 本地数据库重置（破坏性操作）
+
+```bash
+NODE_ENV=development npm run db:reset -- --confirm-local-reset
+```
+
+脚本 `scripts/db-reset.mjs` 在执行前会再次校验：
+
+- `NODE_ENV` 必须严格等于 `development`；
+- `DATABASE_URL` 必须指向 `localhost` / `127.0.0.1` / `::1`；
+- 目标数据库名必须以 `_dev` 结尾；
+- 必须显式传入 `--confirm-local-reset`。
+
+任一条件不满足即拒绝执行。检测到 production/staging、非本地地址或非开发库时不会连接数据库，也不会输出连接串或密码。该脚本仅用于本地开发，**不得**在共享或生产环境使用。
+
+## 数据库健康检查
+
+| 端点                       | 作用                           | 成功 | 失败 |
+| -------------------------- | ------------------------------ | ---- | ---- |
+| `GET /api/v1/health/live`  | liveness：进程是否存活         | 200  | —    |
+| `GET /api/v1/health/ready` | readiness：PostgreSQL 是否可用 | 200  | 503  |
+
+readiness 使用只读 `SELECT 1` 探测真实数据库，不执行写操作；响应不包含连接串、账号、SQL 或内部堆栈，并返回 `X-Request-Id` 与 `request_id`。健康检查响应不套用业务统一响应结构。
+
+数据库正常：
+
+```json
+{
+  "status": "ok",
+  "check": "readiness",
+  "checks": { "database": { "status": "up", "latency_ms": 0.84 } },
+  "timestamp": "2026-11-11T07:14:37.251Z",
+  "request_id": "51b57232-acd5-442a-83d7-580e5d399c8b"
+}
+```
+
+数据库不可用：
+
+```json
+{
+  "status": "error",
+  "check": "readiness",
+  "checks": { "database": { "status": "down" } },
+  "timestamp": "2026-11-11T07:14:38.402Z",
+  "request_id": "a811c289-199c-49dc-95b3-00aba3b71a4c"
+}
+```
+
+失败会以 `request_id` 记录结构化日志。数据库恢复后 readiness 会自动恢复为 200。
 
 ## 开发环境启动
 
@@ -87,6 +219,8 @@ cp .env.example .env   # 首次运行
 npm run start:dev
 ```
 
+配置 `DATABASE_URL` 后，启动时会建立连接并执行只读探测；连接失败会终止启动并返回通用错误（不包含连接串）。未配置 `DATABASE_URL` 时会记录警告，应用仍可启动但 readiness 返回 503。
+
 启动日志为结构化 JSON（一行一条），例如：
 
 ```json
@@ -94,7 +228,7 @@ npm run start:dev
 {"timestamp":"2026-11-11T06:42:10.723Z","level":"info","context":"Bootstrap","message":"NODE_ENV=development"}
 ```
 
-本阶段没有注册任何业务 Controller，因此 `/api/v1` 下的任意路径会返回统一格式的 404，这是预期行为。
+除健康检查 `GET /api/v1/health/live`、`GET /api/v1/health/ready` 外，本阶段没有注册任何业务 Controller，因此其他 `/api/v1` 路径会返回统一格式的 404，这是预期行为。
 
 其他启动方式：
 
@@ -209,20 +343,29 @@ npm run start:prod   # node dist/main.js
 ## 测试
 
 ```bash
-npm test             # 单元测试
+npm test             # 单元测试（不需要数据库）
 npm run test:watch   # watch 模式
 npm run test:cov     # 覆盖率（coverage/）
-npm run test:e2e     # 端到端测试（真实启动 Nest 应用）
+npm run test:e2e     # HTTP e2e 测试（不需要数据库）
+npm run test:db      # PostgreSQL 集成测试（需要本地真实数据库）
 ```
+
+数据库集成测试：
+
+- 需要本机运行 PostgreSQL 17（Docker Compose 或本地实例），并设置 `TEST_DATABASE_URL`。
+- `npm run test:db` 会先通过 `scripts/db-test-setup.mjs` 校验目标并执行 `prisma migrate deploy`，再运行 `test/db/**/*.db-spec.ts`。
+- 目标必须为 localhost/loopback 且数据库名以 `_test` 结尾；`production` / `staging` 直接拒绝。测试只使用 `TEST_DATABASE_URL`，不会使用 `DATABASE_URL`。
+- 覆盖：真实连接、baseline migration、最小读写、liveness/readiness 正常路径、连接失败健康检查、应用关闭释放连接、测试数据清理。
 
 覆盖范围：
 
-- 配置：默认值、合法 PORT、非法 PORT / API_PREFIX / NODE_ENV、缺失必需配置、预留凭据为空不阻塞启动、`.env` 加载与优先级。
+- 配置：默认值、合法 PORT、非法 PORT / API_PREFIX / NODE_ENV、缺失必需配置、预留凭据为空不阻塞启动、`.env` 加载与优先级、`DATABASE_URL` 格式与 production/staging 条件必填。
 - 校验：合法 DTO、缺少字段、类型错误、长度/范围、枚举、数组、嵌套对象、未声明字段。
 - 响应：统一成功结构、空数据、已封装响应不重复包装、`@SkipResponseWrap`、`X-Request-Id`。
 - 异常：400/401/403/404/409/422/429/500 映射、未知路由、未处理异常、无堆栈/密钥泄漏。
 - request_id：透传、非法值替换、响应 Header 与日志关联。
 - 日志：结构化字段、查询串/请求头/请求体不落盘、异常脱敏、日志注入防护。
+- 数据库：`DatabaseService` 生命周期、连接失败、健康检查、重置/测试脚本安全校验；真实 PostgreSQL 集成测试见 `test:db`。
 
 测试专用 Controller / DTO 仅位于 `test/support/`，不会注册到生产应用。测试不依赖数据库、Redis、微信凭据或 AI Key。
 
@@ -245,11 +388,13 @@ backend/
 │   ├── app.setup.ts                # 共享 HTTP 配置（前缀、日志、请求中间件）
 │   ├── common/
 │   │   ├── config/                 # 配置模块、校验、类型安全访问
+│   │   ├── database/               # DatabaseService、DatabaseModule、健康检查
 │   │   ├── errors/                 # 错误码、AppException、全局异常过滤器
 │   │   ├── http/                   # 统一响应结构、响应拦截器
 │   │   ├── logging/                # JSON Logger、request_id、访问日志、脱敏
 │   │   ├── validation/             # 全局 ValidationPipe
 │   │   ├── auth/ database/ idempotency/ pagination/   # 后续阶段占位
+│   ├── generated/prisma/           # Prisma Client（生成物，Git 忽略）
 │   ├── modules/                    # 业务模块占位（本阶段不实现）
 │   │   ├── auth/ users/ families/ children/ devices/ device-pairing/
 │   │   ├── question-banks/ questions/ ai/ learning-tasks/ answers/
@@ -257,7 +402,15 @@ backend/
 │   └── workers/                    # 异步任务占位
 │       ├── ai-generation/
 │       └── report-generation/
-├── test/                           # e2e 测试与测试专用 Controller/DTO
+├── prisma/
+│   ├── schema.prisma               # 当前无业务模型
+│   └── migrations/                 # 版本化迁移（含空 baseline）
+├── scripts/
+│   ├── db-reset.mjs                # 本地开发重置（内部安全校验）
+│   ├── db-test-setup.mjs           # 测试库迁移（内部安全校验）
+│   └── lib/database-safety.mjs
+├── test/                           # e2e / 数据库集成测试与测试专用 Controller/DTO
+│   └── db/                         # 真实 PostgreSQL 集成测试
 ├── .env.example
 ├── .gitignore / .prettierignore / .nvmrc / .gitattributes
 ├── eslint.config.mjs
@@ -272,9 +425,10 @@ backend/
 
 ## 当前阶段与未实现功能
 
-BE-02（GitHub Issue [#2](https://github.com/patricolour-debug/StudyOnTV-AI/issues/2)）只完成横切基础能力。以下功能**明确未实现**：
+BE-03（GitHub Issue [#3](https://github.com/patricolour-debug/StudyOnTV-AI/issues/3)）只完成 PostgreSQL 连接、DatabaseService、迁移工作流、健康检查和集成测试；未创建任何业务表。以下功能**明确未实现**：
 
-- 数据库接入与迁移（PostgreSQL）、Redis、BullMQ。
+- 业务数据模型与业务表（用户、家庭、孩子、设备、题库、任务、答题等）。
+- Redis、BullMQ。
 - 微信登录、JWT 签发/刷新/轮换、会话与权限守卫。
 - 家庭、孩子、设备注册与扫码配对、设备凭证。
 - AI 出题、结构化校验、题库与题目管理。
@@ -293,7 +447,9 @@ BE-02（GitHub Issue [#2](https://github.com/patricolour-debug/StudyOnTV-AI/issu
 
 ## 安全约定
 
-- 仓库只提交 `.env.example`，不提交 `.env`、真实密钥、账号密码或用户隐私数据。
+- 仓库只提交 `.env.example`，不提交 `.env`、真实密钥、数据库账号密码或用户隐私数据。
+- `DATABASE_URL` 只从环境变量读取；日志和错误响应不回显连接串或密码。
+- 迁移与重置脚本在连接前校验环境、主机和数据库名；生产环境禁止 reset/dev 命令。
 - 日志中不得输出 access token、refresh token、配对码、模型 API Key 等敏感内容；统一通过脱敏函数处理。
 - 家庭业务数据必须由服务端做归属与权限校验，不能依赖客户端隐藏。
 - 5xx 响应和未知异常只返回通用错误，不暴露内部实现细节。

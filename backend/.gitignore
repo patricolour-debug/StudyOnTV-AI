@@ -6,6 +6,9 @@ dist/
 coverage/
 *.tsbuildinfo
 
+# Prisma generated client (regenerate with `npm run db:generate`)
+src/generated/prisma/
+
 # Local environment files (never commit real values)
 .env
 .env.*

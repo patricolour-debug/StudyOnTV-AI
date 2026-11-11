@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { AppConfigModule } from './common/config/config.module.js';
+import { DatabaseModule } from './common/database/database.module.js';
 import { AllExceptionsFilter } from './common/errors/all-exceptions.filter.js';
 import { ResponseInterceptor } from './common/http/response.interceptor.js';
 import { LoggingModule } from './common/logging/logging.module.js';
@@ -14,7 +15,7 @@ import { AppValidationPipe } from './common/validation/app-validation.pipe.js';
  * here as they are implemented.
  */
 @Module({
-  imports: [AppConfigModule.forRoot(), LoggingModule],
+  imports: [AppConfigModule.forRoot(), LoggingModule, DatabaseModule],
   providers: [
     AppValidationPipe,
     { provide: APP_PIPE, useExisting: AppValidationPipe },

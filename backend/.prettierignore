@@ -1,6 +1,7 @@
 node_modules/
 dist/
 coverage/
+src/generated/
 package-lock.json
 *.log
 .env
