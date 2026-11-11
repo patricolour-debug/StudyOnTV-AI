@@ -106,6 +106,19 @@ describe('PostgreSQL integration', () => {
     expect(response.headers['x-request-id']).toBe(body.request_id);
   });
 
+  it('reports unified health with the database up', async () => {
+    const response = await request(ctx.app.getHttpServer() as App)
+      .get('/api/v1/health')
+      .expect(200);
+
+    const body = response.body as ReadinessBody;
+    expect(body.status).toBe('ok');
+    expect(body.check).toBe('health');
+    expect(body.checks.database.status).toBe('up');
+    expect(typeof body.checks.database.latency_ms).toBe('number');
+    expect(response.headers['x-request-id']).toBe(body.request_id);
+  });
+
   it('reports a failed database health check for an unreachable server', async () => {
     const config = {
       databaseUrl: 'postgresql://user:password@127.0.0.1:1/studyontv_test',

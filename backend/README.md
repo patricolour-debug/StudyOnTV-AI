@@ -181,36 +181,41 @@ NODE_ENV=development npm run db:reset -- --confirm-local-reset
 
 | 端点                       | 作用                           | 成功 | 失败 |
 | -------------------------- | ------------------------------ | ---- | ---- |
+| `GET /api/v1/health`       | 综合健康：应用 + PostgreSQL    | 200  | 503  |
 | `GET /api/v1/health/live`  | liveness：进程是否存活         | 200  | —    |
 | `GET /api/v1/health/ready` | readiness：PostgreSQL 是否可用 | 200  | 503  |
 
-readiness 使用只读 `SELECT 1` 探测真实数据库，不执行写操作；响应不包含连接串、账号、SQL 或内部堆栈，并返回 `X-Request-Id` 与 `request_id`。健康检查响应不套用业务统一响应结构。
+- `/api/v1/health` 和 `/api/v1/health/ready` 都复用 `DatabaseService.checkHealth()`，执行只读 `SELECT 1`，不创建额外连接，不执行写操作。
+- 数据库可用时返回 200（`status: "ok"`、`checks.database.status: "up"`）；数据库未配置或不可用时返回 503（`status: "error"`、`checks.database.status: "down"`）。
+- 响应不包含连接串、数据库用户名/密码、主机地址、SQL、原始驱动异常或环境变量，并返回 `X-Request-Id` 与 `request_id`。
+- 健康检查响应不套用业务统一响应结构（`SkipResponseWrap`）。不存在未版本化的 `/health` 路由，所有端点均位于 `/api/v1` 下。
+- 失败会以 `request_id` 记录结构化日志；数据库恢复后 `/health` 与 `/health/ready` 会自动恢复为 200。
 
-数据库正常：
+综合健康检查响应示例（数据库正常）：
 
 ```json
 {
   "status": "ok",
-  "check": "readiness",
+  "check": "health",
   "checks": { "database": { "status": "up", "latency_ms": 0.84 } },
   "timestamp": "2026-11-11T07:14:37.251Z",
   "request_id": "51b57232-acd5-442a-83d7-580e5d399c8b"
 }
 ```
 
-数据库不可用：
+数据库未配置或不可用：
 
 ```json
 {
   "status": "error",
-  "check": "readiness",
+  "check": "health",
   "checks": { "database": { "status": "down" } },
   "timestamp": "2026-11-11T07:14:38.402Z",
   "request_id": "a811c289-199c-49dc-95b3-00aba3b71a4c"
 }
 ```
 
-失败会以 `request_id` 记录结构化日志。数据库恢复后 readiness 会自动恢复为 200。
+`/api/v1/health/ready` 返回相同结构，仅 `check` 为 `"readiness"`；`/api/v1/health/live` 返回 `check: "liveness"` 与 `uptime_ms`，不依赖数据库。
 
 ## 开发环境启动
 
@@ -228,7 +233,7 @@ npm run start:dev
 {"timestamp":"2026-11-11T06:42:10.723Z","level":"info","context":"Bootstrap","message":"NODE_ENV=development"}
 ```
 
-除健康检查 `GET /api/v1/health/live`、`GET /api/v1/health/ready` 外，本阶段没有注册任何业务 Controller，因此其他 `/api/v1` 路径会返回统一格式的 404，这是预期行为。
+除健康检查 `GET /api/v1/health`、`GET /api/v1/health/live`、`GET /api/v1/health/ready` 外，本阶段没有注册任何业务 Controller，因此其他 `/api/v1` 路径会返回统一格式的 404，这是预期行为。
 
 其他启动方式：
 
@@ -376,6 +381,50 @@ npm run lint         # ESLint 检查 src/ 与 test/
 npm run lint:fix     # 自动修复可修复问题
 npm run format       # Prettier 格式化
 npm run format:check # 只检查格式
+```
+
+## GitHub Actions CI
+
+工作流文件：[`.github/workflows/backend-ci.yml`](../.github/workflows/backend-ci.yml)
+
+触发方式：
+
+- Pull Request 目标分支为 `main`；
+- Push 到 `main`；
+- 手动 `workflow_dispatch`。
+
+CI 使用 `ubuntu-latest`、Node.js 24、npm 依赖缓存（`backend/package-lock.json`），并启动一次性 PostgreSQL 17 service container：
+
+- 数据库名：`studyontv_ci_test`（以 `_test` 结尾）；
+- 通过 `127.0.0.1:5432` 连接，满足现有测试数据库的 localhost/loopback 安全检查；
+- `DATABASE_URL` / `TEST_DATABASE_URL` 仅为本次 job 的临时地址；
+- 不使用任何生产数据库、生产密钥、微信或 AI 凭据；不打印连接串。
+
+CI 依次执行：
+
+1. `npm ci`
+2. `npm run db:validate`
+3. `npm run lint`
+4. `npm test`
+5. `npm run test:e2e`
+6. `npm run test:db`
+7. `npm run format:check`
+8. `npm run build`
+
+任一步失败都会使 job 失败；工作流仅申请 `contents: read` 权限，不执行部署、发布或镜像推送。
+
+本地等效检查（数据库集成测试需要本地 PostgreSQL，见“本地 PostgreSQL 开发环境”）：
+
+```bash
+cd backend
+npm ci
+npm run db:validate
+npm run lint
+npm test
+npm run test:e2e
+TEST_DATABASE_URL=postgresql://studyontv:studyontv_dev_password@127.0.0.1:5432/studyontv_test npm run test:db
+npm run format:check
+npm run build
 ```
 
 ## 目录结构
