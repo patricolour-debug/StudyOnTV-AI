@@ -61,7 +61,7 @@
 ## 文档索引
 
 - [产品需求文档 PRD v1.0](docs/PRD-v1.0.md)
-- [技术架构设计（待完善）](docs/architecture.md)
+- [技术架构设计文档 V1.0](docs/architecture.md)
 - [数据库设计（待完善）](docs/database-design.md)
 - [API 规范（待完善）](docs/api-specification.md)
 - [开发计划](docs/development-plan.md)
