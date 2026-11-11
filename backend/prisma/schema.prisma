@@ -1,8 +1,12 @@
 // StudyOnTV AI database schema.
 //
-// BE-03 only establishes the PostgreSQL connection and migration workflow.
-// Business models (users, families, children, devices, ...) are intentionally
-// not defined yet; they will be added by their own issues.
+// DB-01 implements the identity and family core: users, families and
+// family_members. Further business tables are added by their own issues.
+//
+// WeChat identifiers are never stored in plaintext: `*_encrypted` columns hold
+// application-encrypted values and `*_hash` columns hold HMAC digests used for
+// equality lookups. The encryption/HMAC services belong to the authentication
+// issue; this schema only reserves the storage shape.
 
 generator client {
   provider = "prisma-client"
@@ -11,4 +15,85 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+enum UserStatus {
+  active
+  disabled
+
+  @@map("user_status")
+}
+
+enum FamilyStatus {
+  active
+  archived
+
+  @@map("family_status")
+}
+
+enum FamilyMemberRole {
+  owner
+  parent
+  viewer
+
+  @@map("family_member_role")
+}
+
+enum FamilyMemberStatus {
+  active
+  removed
+
+  @@map("family_member_status")
+}
+
+model User {
+  id                     String     @id @default(uuid(7)) @db.Uuid
+  wechatOpenidEncrypted  String     @map("wechat_openid_encrypted") @db.Text
+  wechatOpenidHash       String     @unique(map: "users_wechat_openid_hash_key") @map("wechat_openid_hash") @db.VarChar(128)
+  wechatUnionidEncrypted String?    @map("wechat_unionid_encrypted") @db.Text
+  wechatUnionidHash      String?    @map("wechat_unionid_hash") @db.VarChar(128)
+  status                 UserStatus @default(active)
+  createdAt              DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  familiesCreated   Family[]       @relation("FamilyCreator")
+  familyMemberships FamilyMember[]
+
+  @@index([wechatUnionidHash], map: "users_wechat_unionid_hash_idx")
+  @@map("users")
+}
+
+model Family {
+  id              String       @id @default(uuid(7)) @db.Uuid
+  name            String       @db.VarChar(100)
+  createdByUserId String       @map("created_by_user_id") @db.Uuid
+  status          FamilyStatus @default(active)
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  createdBy User           @relation("FamilyCreator", fields: [createdByUserId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  members   FamilyMember[]
+
+  @@index([createdByUserId], map: "families_created_by_user_id_idx")
+  @@index([status], map: "families_status_idx")
+  @@map("families")
+}
+
+model FamilyMember {
+  id        String             @id @default(uuid(7)) @db.Uuid
+  familyId  String             @map("family_id") @db.Uuid
+  userId    String             @map("user_id") @db.Uuid
+  role      FamilyMemberRole
+  status    FamilyMemberStatus @default(active)
+  joinedAt  DateTime           @default(now()) @map("joined_at") @db.Timestamptz(3)
+  createdAt DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  family Family @relation(fields: [familyId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([familyId, userId], map: "family_members_family_id_user_id_key")
+  @@index([familyId, status], map: "family_members_family_id_status_idx")
+  @@index([userId, status], map: "family_members_user_id_status_idx")
+  @@map("family_members")
 }
