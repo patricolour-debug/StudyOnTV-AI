@@ -1,0 +1,33 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Dependencies
+node_modules/
+.pnpm-store/
+.gradle/
+.idea/
+.vscode/
+
+# Build outputs
+dist/
+build/
+out/
+coverage/
+*.apk
+*.aab
+
+# OS/editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Logs and local data
+*.log
+tmp/
+temp/
