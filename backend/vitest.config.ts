@@ -5,6 +5,7 @@ export default defineConfig({
   test: {
     root: './',
     include: ['src/**/*.spec.ts'],
+    setupFiles: ['./test/setup-unit.ts'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov'],
