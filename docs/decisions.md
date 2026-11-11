@@ -90,3 +90,66 @@
 3. `prisma migrate dev` 需要数据库账号具备创建 shadow database 的权限（`CREATEDB`）；仅用于本地/测试。
 4. 当前仓库无 CI，数据库集成测试需在具备 PostgreSQL（Docker Compose 或本地实例）的环境执行。
 5. 未采用 Prisma 8 RC；升级需单独评估并遵循迁移指南。
+
+## ADR-008：用户、家庭与家庭成员数据模型
+
+- 状态：已决定（DB-01）
+- 决策：新增 `users`、`families`、`family_members` 三张表；内部用户使用 UUID 主键；微信 OpenID/UnionID 仅存加密值与 HMAC 查询摘要；用户、家庭、成员关系一律禁止级联物理删除，优先使用状态字段。
+
+### 内部 UUID 主键策略
+
+- 三张表主键均为 PostgreSQL 原生 `uuid` 类型。
+- `id` 由 Prisma Client 通过 `@default(uuid(7))` 生成 UUIDv7；`schema.prisma` 中未设置数据库默认值。
+- 原因：
+  1. 架构基线建议使用 UUIDv7（`docs/architecture.md` 8.3）。
+  2. 当前数据库基线为 PostgreSQL 17，尚无内置 `uuidv7()` 函数，无法在不引入自定义函数的情况下提供数据库默认值。
+  3. UUIDv7 具备时间有序性，有利于 B-tree 索引局部性，并避免暴露微信身份标识。
+- 影响与约束：
+  - 应用写入统一经过 Prisma Client，因此正常业务路径均会获得 UUIDv7。
+  - 使用原生 SQL 插入时必须显式提供 `id`；这一点在数据库集成测试中已按此方式执行。
+  - 若后续升级 PostgreSQL 18，可评估将数据库默认值改为 `uuidv7()`；若继续使用 PostgreSQL 17，可评估业务层统一的 UUIDv7 生成器，不改变列类型。
+  - 微信 OpenID/UnionID 永不作为主键或公开业务 ID。
+
+### 微信身份标识的存储与查询策略
+
+- `users.wechat_openid_encrypted` / `wechat_unionid_encrypted` 保存应用层加密后的密文，禁止明文持久化。
+- `users.wechat_openid_hash` / `wechat_unionid_hash` 保存 HMAC 摘要（十六进制，`varchar(128)`，兼容 SHA-256/SHA-512 输出），用于等值查找。
+- `wechat_openid_hash` 建立唯一约束，保证同一微信身份不会重复创建内部用户。
+- `wechat_unionid_hash` 仅建立普通索引，不设唯一约束：
+  - UnionID 可能跨应用共享，唯一约束会限制未来多应用/多身份绑定场景；
+  - 当前没有足够业务规则证明其全局唯一性；
+  - 后续如需唯一性，应先明确多应用与账号合并规则，再通过新迁移评估。
+- 密钥管理原则：
+  - 加密密钥和 HMAC 密钥由密钥管理服务或环境变量注入，不存入数据库、不写日志、不返回客户端。
+  - 密文应包含密钥版本信息，以支持轮换。
+  - 轮换需要重加密密文并重新计算 HMAC 摘要；具体流程由后续身份安全 Issue 实现。
+- DB-01 不实现加密服务、HMAC 服务、微信 API、登录或密钥管理；测试使用模拟密文和测试 HMAC 摘要，不写入任何真实微信标识。
+
+### 删除策略
+
+- 外键删除行为统一为 `ON DELETE RESTRICT`，更新行为为 `ON UPDATE CASCADE`。
+- 不允许因为删除用户而级联删除家庭、成员关系或其他家庭业务数据：
+  - 删除仍被 `families.created_by_user_id` 引用的用户会被拒绝；
+  - 删除仍是 `family_members` 成员的用户会被拒绝；
+  - 删除仍有成员的家庭会被拒绝。
+- 业务优先使用状态字段：
+  - 用户停用：`users.status = disabled`；
+  - 家庭归档：`families.status = archived`；
+  - 成员移除：`family_members.status = removed`。
+- 成员被移除后再次加入时，必须复用 `(family_id, user_id)` 对应的原记录并更新状态/角色/加入时间，不能插入第二条记录；该行为由后续家庭成员服务实现。
+- 物理删除必须走单独的数据保留/合规流程，先处理引用关系，默认不提供级联删除。
+- 后续引用 `families.id` 的表必须沿用 `RESTRICT`/`NO ACTION`，不得对家庭业务数据做级联物理删除。
+
+### 家庭创建与 owner 成员关系
+
+- `families.created_by_user_id` 只表示创建者；家庭所有者由 `family_members.role = owner` 表示。
+- 后续家庭服务必须在同一个数据库事务中创建家庭与 owner 成员关系，任一步失败整体回滚。
+- 当前数据库未强制“每个家庭恰好一个 owner”；该约束依赖服务层与后续测试，避免在模型阶段引入过度限制。
+
+### 未来需要补充的安全工作
+
+1. 实现信封加密（如 AES-256-GCM）与 HMAC 服务，并接入密钥管理/KMS。
+2. 设计密钥版本、轮换、重加密和历史数据迁移流程。
+3. 实现微信登录与账号绑定（Issue #6/#7），确保不记录明文 OpenID/UnionID。
+4. 增加家庭权限守卫、资源级授权和跨家庭越权测试（后续 Issue）。
+5. 评估数据保留、删除、匿名化与未成年人个人信息合规要求。

@@ -488,6 +488,7 @@ MVP 采用“通知提示 + 主动增量同步”：
 
 ```mermaid
 erDiagram
+  USERS ||--o{ FAMILIES : creates
   USERS ||--o{ FAMILY_MEMBERS : joins
   FAMILIES ||--o{ FAMILY_MEMBERS : has
   FAMILIES ||--o{ CHILDREN : owns
@@ -513,7 +514,7 @@ erDiagram
 | 表 | 关键字段（摘要） | 说明 |
 |---|---|---|
 | users | id, wechat_openid_hash/identifier, status | 内部用户 |
-| families | id, name, owner_user_id, status | 家庭 |
+| families | id, name, created_by_user_id, status | 家庭（owner 由 family_members 表示） |
 | family_members | family_id, user_id, role, status | 家庭成员与角色 |
 | children | id, family_id, display_name, grade, status | 学生档案 |
 | devices | id, family_id, device_type, public_key, status, last_seen_at | 绑定设备 |
@@ -529,9 +530,11 @@ erDiagram
 | wrong_questions | id, family_id, child_id, question_id, latest_answer_id | 错题索引 |
 | audit_logs | id, family_id, actor_type, actor_id, action, target_type, target_id | 审计日志 |
 
+> DB-01 已实现 `users`、`families`、`family_members`；其余表仍为规划，由后续 Issue 创建。
+
 ### 8.3 数据库设计约束
 
-- 主键统一 UUID（建议 UUIDv7；若 ORM/数据库支持不足可用 UUIDv4）。
+- 主键统一 UUID（建议 UUIDv7；若 ORM/数据库支持不足可用 UUIDv4）。DB-01 使用 Prisma `uuid(7)` 生成 UUIDv7；PostgreSQL 17 尚无 `uuidv7()`，因此暂不设置数据库默认值。
 - 所有业务表包含 `created_at`、`updated_at`；可软删除的数据另设 `deleted_at`。
 - 家庭业务表带 `family_id`，并对高频查询建立 `(family_id, created_at)` 等组合索引。
 - `family_members` 对 `(family_id, user_id)` 建唯一约束。

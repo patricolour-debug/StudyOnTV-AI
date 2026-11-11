@@ -2,7 +2,7 @@
 
 StudyOnTV AI 面向中国大陆家庭，提供「AI 出题 → 题库 → 学习任务 → 多终端答题 → 自动批改 → 学习报告」的闭环。本目录是其后端服务，采用 NestJS + TypeScript 的模块化单体架构，通过 REST + JSON 为微信小程序和 Android TV / 手机 / 平板提供 API。
 
-> 当前阶段：BE-03 PostgreSQL 与数据库迁移基础设施（Prisma 7、统一 DatabaseService、迁移工作流、健康检查与真实数据库集成测试）。**尚未实现任何业务功能**，数据库中没有业务表，业务模块目录仍为占位。
+> 当前阶段：DB-01 用户、家庭与家庭成员核心数据模型（Prisma 模型、迁移、约束、索引与真实 PostgreSQL 集成测试）。**尚未实现任何用户可见业务功能**；仅新增 `users`、`families`、`family_members` 三张表，业务模块目录仍为占位。
 
 ## 技术栈
 
@@ -138,7 +138,7 @@ TEST_DATABASE_URL=postgresql://studyontv:studyontv_dev_password@127.0.0.1:5432/s
   ```
 
 - `DatabaseService` 持有唯一的 Prisma Client（`@prisma/adapter-pg` + `pg` Pool），应用启动时连接并验证，关闭时释放；业务模块**不得**自行 `new PrismaClient()`。
-- 当前 `schema.prisma` 没有业务模型，仅有 baseline migration；用户、家庭、孩子、设备等表由后续 Issue 添加。
+- 当前 `schema.prisma` 已包含 `users`、`families`、`family_members` 三个模型；孩子、设备、题库、任务、答题等表由后续 Issue 添加。业务代码不得绕过 `DatabaseService` 直接创建 Prisma Client。
 - Prisma Client 生成到 `src/generated/prisma/`，该目录被 Git 忽略；`npm install` 之外的 `build` / `start` / `test` 脚本会自动执行 `prisma generate`。手动生成可执行 `npm run db:generate`。
 
 ## 数据库迁移
@@ -353,9 +353,9 @@ npm run test:db      # PostgreSQL 集成测试（需要本地真实数据库）
 数据库集成测试：
 
 - 需要本机运行 PostgreSQL 17（Docker Compose 或本地实例），并设置 `TEST_DATABASE_URL`。
-- `npm run test:db` 会先通过 `scripts/db-test-setup.mjs` 校验目标并执行 `prisma migrate deploy`，再运行 `test/db/**/*.db-spec.ts`。
+- `npm run test:db` 会先通过 `scripts/db-test-setup.mjs` 校验目标并执行 `prisma migrate deploy`，再运行 `test/db/**/*.db-spec.ts`。数据库账号还需要 `CREATEDB` 权限，用于 `migrate dev` 的 shadow database 以及全新库迁移测试。
 - 目标必须为 localhost/loopback 且数据库名以 `_test` 结尾；`production` / `staging` 直接拒绝。测试只使用 `TEST_DATABASE_URL`，不会使用 `DATABASE_URL`。
-- 覆盖：真实连接、baseline migration、最小读写、liveness/readiness 正常路径、连接失败健康检查、应用关闭释放连接、测试数据清理。
+- 覆盖：真实连接、全部 migration、全新空库迁移、三张核心表、UUID/枚举/索引/外键、唯一约束、外键与删除策略、最小读写、liveness/readiness、连接失败健康检查、应用关闭释放连接、测试数据清理。
 
 覆盖范围：
 
@@ -403,7 +403,7 @@ backend/
 │       ├── ai-generation/
 │       └── report-generation/
 ├── prisma/
-│   ├── schema.prisma               # 当前无业务模型
+│   ├── schema.prisma               # users / families / family_members
 │   └── migrations/                 # 版本化迁移（含空 baseline）
 ├── scripts/
 │   ├── db-reset.mjs                # 本地开发重置（内部安全校验）
@@ -425,9 +425,9 @@ backend/
 
 ## 当前阶段与未实现功能
 
-BE-03（GitHub Issue [#3](https://github.com/patricolour-debug/StudyOnTV-AI/issues/3)）只完成 PostgreSQL 连接、DatabaseService、迁移工作流、健康检查和集成测试；未创建任何业务表。以下功能**明确未实现**：
+DB-01（GitHub Issue [#4](https://github.com/patricolour-debug/StudyOnTV-AI/issues/4)）只完成 `users`、`families`、`family_members` 的数据模型、迁移、约束、索引和数据库集成测试；未实现任何登录、家庭管理或成员管理 API。以下功能**明确未实现**：
 
-- 业务数据模型与业务表（用户、家庭、孩子、设备、题库、任务、答题等）。
+- 其他业务数据模型与业务表（孩子、设备、题库、任务、答题、报告等）。
 - Redis、BullMQ。
 - 微信登录、JWT 签发/刷新/轮换、会话与权限守卫。
 - 家庭、孩子、设备注册与扫码配对、设备凭证。
