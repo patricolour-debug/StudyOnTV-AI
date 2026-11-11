@@ -16,9 +16,11 @@ interface LivenessResponse {
   request_id: string;
 }
 
-interface ReadinessResponse {
+type DatabaseCheckName = 'readiness' | 'health';
+
+interface DatabaseHealthResponse {
   status: 'ok' | 'error';
-  check: 'readiness';
+  check: DatabaseCheckName;
   checks: {
     database: {
       status: 'up' | 'down';
@@ -32,9 +34,12 @@ interface ReadinessResponse {
 /**
  * Operational health endpoints.
  *
- * Liveness reports that the process is running. Readiness performs a real,
- * read-only database query and returns 503 when PostgreSQL is unavailable.
- * These responses intentionally bypass the business response envelope.
+ * - `/health/live` reports that the process is running.
+ * - `/health/ready` and `/health` perform a real, read-only database query and
+ *   return 503 when PostgreSQL is unavailable.
+ *
+ * These responses intentionally bypass the business response envelope and never
+ * expose connection strings, credentials, SQL or driver errors.
  */
 @Controller('health')
 export class DatabaseHealthController {
@@ -42,6 +47,20 @@ export class DatabaseHealthController {
     private readonly database: DatabaseService,
     private readonly logger: JsonLogger,
   ) {}
+
+  @Get()
+  @SkipResponseWrap()
+  health(
+    @Req() request: RequestWithContext,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<DatabaseHealthResponse> {
+    return this.checkDatabase(
+      'health',
+      'Health check failed',
+      request,
+      response,
+    );
+  }
 
   @Get('live')
   @SkipResponseWrap()
@@ -60,22 +79,37 @@ export class DatabaseHealthController {
 
   @Get('ready')
   @SkipResponseWrap()
-  async ready(
+  ready(
     @Req() request: RequestWithContext,
     @Res({ passthrough: true }) response: Response,
-  ): Promise<ReadinessResponse> {
+  ): Promise<DatabaseHealthResponse> {
+    return this.checkDatabase(
+      'readiness',
+      'Readiness check failed',
+      request,
+      response,
+    );
+  }
+
+  private async checkDatabase(
+    check: DatabaseCheckName,
+    failureLabel: string,
+    request: RequestWithContext,
+    response: Response,
+  ): Promise<DatabaseHealthResponse> {
     const requestId = ensureRequestId(request, response);
     const database = await this.database.checkHealth();
-    const ready = database.status === 'up';
+    const healthy = database.status === 'up';
 
-    if (!ready) {
+    if (!healthy) {
       response.status(HttpStatus.SERVICE_UNAVAILABLE);
       this.logger.write(
         'error',
-        'Readiness check failed: database is unavailable',
+        `${failureLabel}: database is unavailable`,
         'Health',
         {
           request_id: requestId,
+          check,
           database_status: database.status,
           reason: database.reason,
         },
@@ -83,8 +117,8 @@ export class DatabaseHealthController {
     }
 
     return {
-      status: ready ? 'ok' : 'error',
-      check: 'readiness',
+      status: healthy ? 'ok' : 'error',
+      check,
       checks: {
         database: {
           status: database.status,
