@@ -1,24 +1,25 @@
 # 数据库设计
 
-> 状态：BE-03 已建立 PostgreSQL 与迁移基础设施；DB-01 已实现 `users`、`families`、`family_members`；AUTH-01/02 已实现认证与身份保护；FAM-01 已实现家庭创建、当前家庭查询和家庭访问授权（未新增表/字段）。孩子、设备等业务表仍由后续 Issue 实现。
+> 状态：BE-03 已建立 PostgreSQL 与迁移基础设施；DB-01 已实现 `users`、`families`、`family_members`；AUTH-01/02 已实现认证与身份保护；FAM-01 已实现家庭创建与访问授权；CHILD-01 已实现 `children` 孩子档案 CRUD。设备等业务表仍由后续 Issue 实现。
 
 ## 技术选型
 
 - 数据库：PostgreSQL 17（本地开发使用 `postgres:17-alpine`）。
 - ORM / 迁移工具：Prisma 7.10.1（`prisma-client` 生成器 + `@prisma/adapter-pg` + `pg`）。
 - schema 与 migrations 统一由 Prisma 管理，不引入第二个 ORM，不使用 schema 自动同步替代正式迁移。
-- 决策记录见 `docs/decisions.md` ADR-007（ORM/迁移）、ADR-008（身份与家庭模型）、ADR-009（认证 Token 与会话）与 ADR-010（微信登录与身份保护）。
+- 决策记录见 `docs/decisions.md` ADR-007（ORM/迁移）、ADR-008（身份与家庭模型）、ADR-009（认证 Token 与会话）、ADR-010（微信登录与身份保护）、ADR-011（家庭访问与当前家庭选择）与 ADR-012（儿童档案最小化与软停用）。
 
 ## 当前 schema 状态
 
-- 已实现表：`users`、`families`、`family_members`、`auth_sessions`、`refresh_tokens`、`auth_security_events`。
+- 已实现表：`users`、`families`、`family_members`、`children`、`auth_sessions`、`refresh_tokens`、`auth_security_events`。
 - **AUTH-01 未新增 schema 或 migration**：直接使用 DB-01 已定义的 `users` 身份字段。
 - **FAM-01 未新增 schema 或 migration**：直接使用已有 `families` / `family_members` 字段、唯一约束和索引；没有 `current_family_id` 字段。
 - 迁移：
   - `20261111000000_init`：空 baseline，仅建立迁移链。
   - `20261111073927_add_user_family_membership_models`：创建身份/家庭三张表、4 个枚举、索引与外键。
   - `20261117083605_add_auth_sessions_refresh_tokens`：创建认证会话、Refresh Token 与安全事件三张表、2 个枚举、索引与外键。
-- 尚未创建：`children`、`devices`、`device_pairings`、`device_credentials`、`question_banks`、`questions`、`ai_generation_jobs`、`learning_tasks`、`task_questions`、`task_devices`、`answer_records`、`wrong_questions`、`audit_logs`。
+  - `20261117134444_add_child_profiles`：创建 `children` 表、`child_grade` / `child_status` 枚举、索引与外键。
+- 尚未创建：`devices`、`device_pairings`、`device_credentials`、`question_banks`、`questions`、`ai_generation_jobs`、`learning_tasks`、`task_questions`、`task_devices`、`answer_records`、`wrong_questions`、`audit_logs`。
 - 迁移历史通过 `npm run db:migrate:status` 查询。
 
 ## 连接配置
@@ -66,6 +67,7 @@ erDiagram
   USERS ||--o{ FAMILIES : creates
   USERS ||--o{ FAMILY_MEMBERS : joins
   FAMILIES ||--o{ FAMILY_MEMBERS : has
+  FAMILIES ||--o{ CHILDREN : has
   USERS ||--o{ AUTH_SESSIONS : owns
   AUTH_SESSIONS ||--o{ REFRESH_TOKENS : issues
   AUTH_SESSIONS ||--o{ AUTH_SECURITY_EVENTS : audits
@@ -96,6 +98,15 @@ erDiagram
     family_member_role role
     family_member_status status
     timestamptz joined_at
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  CHILDREN {
+    uuid id PK
+    uuid family_id FK
+    varchar nickname
+    child_grade grade
+    child_status status
     timestamptz created_at
     timestamptz updated_at
   }
@@ -169,6 +180,20 @@ erDiagram
 | `created_at` | `timestamptz(3)` | 否 | `CURRENT_TIMESTAMP` | 创建时间 |
 | `updated_at` | `timestamptz(3)` | 否 | 无（Prisma 更新） | 更新时间 |
 
+### children
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `uuid` | 否 | 无（Prisma 生成 UUIDv7） | 孩子档案主键 |
+| `family_id` | `uuid` | 否 | 无 | 外键 → `families.id`，孩子严格归属一个家庭 |
+| `nickname` | `varchar(50)` | 否 | 无 | 昵称/称呼；同家庭允许重名 |
+| `grade` | `child_grade` | 否 | 无 | 年级枚举 |
+| `status` | `child_status` | 否 | `active` | `active` / `inactive` |
+| `created_at` | `timestamptz(3)` | 否 | `CURRENT_TIMESTAMP` | 创建时间 |
+| `updated_at` | `timestamptz(3)` | 否 | 无（Prisma 更新） | 更新时间 |
+
+隐私边界：本表只保存昵称、年级、状态和系统时间；不保存生日、性别、身份证号、学校、地址等敏感儿童信息。
+
 ### auth_sessions
 
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
@@ -222,6 +247,8 @@ erDiagram
 | `family_member_status` | `active` / `removed` | 成员关系有效 / 已移除（保留历史，不物理删除） |
 | `auth_session_status` | `active` / `revoked` | 会话有效 / 已撤销（包含主动登出与重放检测） |
 | `refresh_token_status` | `active` / `rotated` / `revoked` | 当前有效 / 已轮换消费 / 已撤销（轮换与撤销均保留记录） |
+| `child_grade` | `preschool` / `primary_1`–`primary_6` / `junior_1`–`junior_3` / `senior_1`–`senior_3` / `other` | 学龄前至高中及“其他”稳定年级值 |
+| `child_status` | `active` / `inactive` | 档案可用 / 已停用（保留历史关联，不物理删除） |
 
 角色语义：
 
@@ -243,6 +270,8 @@ erDiagram
 | `family_members` | 外键 | `family_id → families(id)`，`ON DELETE RESTRICT ON UPDATE CASCADE` |
 | `family_members` | 外键 | `user_id → users(id)`，`ON DELETE RESTRICT ON UPDATE CASCADE` |
 | `family_members` | 唯一 | `UNIQUE (family_id, user_id)` → `family_members_family_id_user_id_key` |
+| `children` | 主键 | `PRIMARY KEY (id)` |
+| `children` | 外键 | `family_id → families(id)`，`ON DELETE RESTRICT ON UPDATE CASCADE` |
 | `auth_sessions` | 主键 | `PRIMARY KEY (id)` |
 | `auth_sessions` | 外键 | `user_id → users(id)`，`ON DELETE RESTRICT ON UPDATE CASCADE` |
 | `refresh_tokens` | 主键 | `PRIMARY KEY (id)` |
@@ -265,6 +294,7 @@ erDiagram
 | `family_members_family_id_user_id_key` | family_members | `(family_id, user_id)`（唯一） | 防止同一用户重复加入同一家庭 |
 | `family_members_family_id_status_idx` | family_members | `(family_id, status)` | 查询某家庭的有效成员 |
 | `family_members_user_id_status_idx` | family_members | `(user_id, status)` | 查询某用户的有效家庭 |
+| `children_family_id_status_idx` | children | `(family_id, status)` | 查询某家庭 active/inactive 孩子 |
 | `auth_sessions_user_id_idx` | auth_sessions | `user_id` | 查询用户的会话并支撑外键 |
 | `auth_sessions_status_expires_at_idx` | auth_sessions | `(status, expires_at)` | 扫描/清理有效或过期会话 |
 | `refresh_tokens_token_hash_key` | refresh_tokens | `token_hash`（唯一） | 刷新时定位 Token；摘要全局唯一 |
@@ -283,7 +313,8 @@ erDiagram
 3. **外键更新为 `CASCADE`**：主键 UUID 正常不会变化；若未来必须变更，引用列同步更新。
 4. 删除仍有成员的家庭会被数据库拒绝；必须先按产品与合规策略处理成员关系。
 5. 物理删除用户前必须处理其创建的家庭和成员关系；产品层默认不提供物理删除，改用停用与数据保留/匿名化流程。
-6. 后续引用 `families.id` 的业务表（孩子、设备、题库、任务等）同样必须使用 `RESTRICT`/`NO ACTION`，禁止对家庭数据做级联物理删除。
+6. 后续引用 `families.id` 的业务表（设备、题库、任务等）同样必须使用 `RESTRICT`/`NO ACTION`，禁止对家庭数据做级联物理删除。
+7. **孩子档案采用软停用**：`children.status = inactive` 保留行，供历史任务/答题/报告关联；本任务不提供物理删除。删除仍被 `children` 引用的家庭会被数据库拒绝。
 7. **认证记录不物理删除**：`auth_sessions`、`refresh_tokens`、`auth_security_events` 通过状态和保留策略处理；外键全部 `RESTRICT`，避免误删用户或会话时丢失安全审计证据。
 8. 会话撤销时更新 `status = revoked` 并将该会话下所有 `active` Refresh Token 标记为 `revoked`；登出和重放检测均不删除历史记录。
 
@@ -341,6 +372,15 @@ erDiagram
 - 传 `family_id` 时，服务层重新校验 userId + familyId + active membership + active family + `family:read`，只对本次请求生效。
 - 后续每个家庭业务请求都必须重新校验成员关系，不能把上一次 `selected_family` 当作永久授权。
 
+## 孩子档案生命周期（CHILD-01）
+
+- 创建时 `status = active`，`family_id` 来自经过 `FamilyAccessGuard` 验证的 `request.familyContext`，不接受客户端 body 指定。
+- 列表默认只返回 `status = active`；`include_inactive=true` 可查看已停用档案。
+- 详情允许读取 inactive 档案，以保留历史查询能力。
+- 更新可修改昵称、年级、状态；`inactive` 可恢复为 `active`。
+- 所有读取和更新查询必须同时包含 `id` 与 `family_id`，禁止只按 child id 查询。
+- 本任务不提供 DELETE 接口；儿童档案不物理删除。
+
 ## 已实现与未来规划边界
 
 | 范围 | 表 | 状态 |
@@ -349,7 +389,7 @@ erDiagram
 | 家庭基础 API | 现有 `families` / `family_members` | ✅ FAM-01 已实现（无新表） |
 | 微信身份登录 | 现有 `users` 身份字段 | ✅ AUTH-01 已实现（无新表） |
 | 家长认证会话 | `auth_sessions`、`refresh_tokens`、`auth_security_events` | ✅ AUTH-02 已实现 |
-| 孩子档案 | `children` | 后续 Issue #9 |
+| 孩子档案 | `children` | ✅ CHILD-01 已实现 |
 | 设备与配对 | `devices`、`device_pairings`、`device_credentials` | 后续 Issue |
 | 题库与 AI | `question_banks`、`questions`、`ai_generation_jobs` | 后续 Issue |
 | 学习任务与答题 | `learning_tasks`、`task_questions`、`task_devices`、`answer_records`、`wrong_questions` | 后续 Issue |

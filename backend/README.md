@@ -2,7 +2,7 @@
 
 StudyOnTV AI 面向中国大陆家庭，提供「AI 出题 → 题库 → 学习任务 → 多终端答题 → 自动批改 → 学习报告」的闭环。本目录是其后端服务，采用 NestJS + TypeScript 的模块化单体架构，通过 REST + JSON 为微信小程序和 Android TV / 手机 / 平板提供 API。
 
-> 当前阶段：AUTH-01/02 微信登录与家长会话，以及 FAM-01 家庭创建、当前家庭查询和家庭访问授权。家庭成员的邀请/移除/角色修改、孩子、设备等业务仍未实现；未使用真实微信凭据做联调。
+> 当前阶段：AUTH-01/02 微信登录与家长会话、FAM-01 家庭创建/访问授权，以及 CHILD-01 家庭内孩子档案 CRUD。家庭成员邀请/角色管理、设备等业务仍未实现；未使用真实微信凭据做联调。
 
 ## 技术栈
 
@@ -423,6 +423,49 @@ curl "http://localhost:3000/api/v1/families/current?family_id=$FAMILY_ID" \
 - 当前家庭不持久化，不新增 `current_family_id`；后续每个请求都重新校验成员关系。
 - 非成员、家庭不存在、成员 removed、家庭 archived 统一 404，不泄露家庭是否存在；成员无权限返回 403。
 
+## 孩子档案（CHILD-01）
+
+所有孩子接口要求家长 Access Token，并通过查询参数指定家庭：`?family_id=<uuid>`。`family_id` 仅是本次请求的家庭选择，真正授权由 `FamilyAccessGuard` 完成。
+
+已实现：
+
+- `POST /api/v1/children?family_id=<uuid>`：创建孩子，权限 `family:manage_content`。
+- `GET /api/v1/children?family_id=<uuid>`：列表，权限 `family:read`；默认只返回 active，支持 `include_inactive=true`。
+- `GET /api/v1/children/:id?family_id=<uuid>`：详情，权限 `family:read`；可读取 inactive。
+- `PATCH /api/v1/children/:id?family_id=<uuid>`：更新昵称/年级/状态，权限 `family:manage_content`。
+- 不提供 DELETE；停用使用 `status=inactive`，记录保留。
+
+字段仅包含：`nickname`（去空白后 1–50 字符）、`grade`（稳定年级枚举）、`status`（active/inactive）；不收集生日、性别、身份证号、学校、地址等儿童敏感信息。
+
+```bash
+# 创建
+curl -X POST "http://localhost:3000/api/v1/children?family_id=$FAMILY_ID" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"nickname":"小明","grade":"primary_3"}'
+
+# 列表
+curl "http://localhost:3000/api/v1/children?family_id=$FAMILY_ID" \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+
+# 查看停用档案
+curl "http://localhost:3000/api/v1/children?family_id=$FAMILY_ID&include_inactive=true" \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+
+# 更新/停用
+curl -X PATCH "http://localhost:3000/api/v1/children/$CHILD_ID?family_id=$FAMILY_ID" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"grade":"primary_4","status":"inactive"}'
+```
+
+安全边界：
+
+- 所有 Child 查询同时限定 `child.id` + `child.familyId`；跨家庭统一 404。
+- 请求体不接受 family_id/userId/role 等身份字段；创建者身份来自认证上下文，家庭来自 Guard 验证的 `request.familyContext`。
+- viewer 只能读取，parent/owner 可创建/更新。
+- 同一用户属于家庭 A/B 时，用 A 的 family_id 访问 B 的 child_id 返回 404，不能读取或修改 B 数据。
+
 ## 开发环境启动
 
 ```bash
@@ -439,7 +482,7 @@ npm run start:dev
 {"timestamp":"2026-11-11T06:42:10.723Z","level":"info","context":"Bootstrap","message":"NODE_ENV=development"}
 ```
 
-当前注册健康检查、家长认证 Controller 和家庭基础 Controller（`/api/v1/families`、`/api/v1/families/current`）；孩子、设备、成员管理等业务路径仍返回统一格式的 404。
+当前注册健康检查、家长认证、家庭基础和孩子档案 Controller（`/api/v1/children` 等）；成员管理、设备等业务路径仍返回统一格式的 404。
 
 其他启动方式：
 
@@ -580,8 +623,9 @@ npm run test:db      # PostgreSQL 集成测试（需要本地真实数据库）
 - 认证：JWT 签发/验签、签名/过期/issuer/audience/typ 失败、Refresh Token 随机与 HMAC/Pepper、并发轮换、重放撤销、登出、过期/停用拒绝、审计失败边界、Guard 与凭证不落日志。
 - 微信登录：Provider 成功/超时/网络/限流/无效 code/异常 JSON、AES-256-GCM 加解密与篡改检测、HMAC 作用域、用户复用/创建/UnionID 补全/停用拒绝/并发 P2002、HTTP 登录接口与真实 PostgreSQL 集成。
 - 家庭：创建事务与 owner membership、家庭/成员权限矩阵、当前家庭 0/1/多家庭选择、FamilyAccessGuard 路径/查询与冲突、跨用户 404、非法 UUID、removed/archived/disabled 拒绝、唯一约束、事务失败回滚、HTTP 响应和 Request ID。
+- 孩子：创建/列表/详情/更新、active 默认过滤与 include_inactive、inactive 恢复、跨家庭 IDOR（含同一用户 A/B 家庭）、viewer 只读、昵称/年级校验、child.id + familyId 查询条件、事务外数据保留。
 
-家庭接口的 HTTP E2E 需要真实家长 Session，因此与 PostgreSQL 集成测试一起在 `test/db/families.db-spec.ts` 中执行（`npm run test:db`）；无数据库的 `test:e2e` 保持原有认证/健康检查覆盖。测试专用 Controller / DTO 仅位于 `test/support/`，不会注册到生产应用。测试不依赖 Redis、微信真实凭据或 AI Key。
+家庭和孩子接口的 HTTP E2E 需要真实家长 Session，因此与 PostgreSQL 集成测试一起在 `test/db/families.db-spec.ts` / `test/db/children.db-spec.ts` 中执行（`npm run test:db`）；无数据库的 `test:e2e` 保持原有认证/健康检查覆盖。测试专用 Controller / DTO 仅位于 `test/support/`，不会注册到生产应用。测试不依赖 Redis、微信真实凭据或 AI Key。
 
 ## 代码检查与格式化
 
@@ -656,15 +700,16 @@ backend/
 │   ├── modules/                    # 业务模块
 │   │   ├── auth/                   # AUTH-01/02：微信登录、会话、Token、Guard
 │   │   ├── families/              # FAM-01：家庭创建、当前家庭、访问授权
-│   │   ├── users/ children/ devices/ device-pairing/
+│   │   ├── children/              # CHILD-01：孩子档案 CRUD
+│   │   ├── users/ devices/ device-pairing/
 │   │   ├── question-banks/ questions/ ai/ learning-tasks/ answers/
 │   │   └── reports/ notifications/ audit/
 │   └── workers/                    # 异步任务占位
 │       ├── ai-generation/
 │       └── report-generation/
 ├── prisma/
-│   ├── schema.prisma               # 身份/家庭 + 认证会话模型
-│   └── migrations/                 # 版本化迁移（baseline + DB-01 + AUTH-02；AUTH-01 无新迁移）
+│   ├── schema.prisma               # 身份/家庭 + 认证会话 + 孩子档案
+│   └── migrations/                 # 版本化迁移（baseline + DB-01 + AUTH-02 + CHILD-01；AUTH-01 无新迁移）
 ├── scripts/
 │   ├── db-reset.mjs                # 本地开发重置（内部安全校验）
 │   ├── db-test-setup.mjs           # 测试库迁移（内部安全校验）
@@ -681,15 +726,16 @@ backend/
 └── README.md
 ```
 
-`modules/auth` 已包含 AUTH-01/AUTH-02 实现，`modules/families` 已包含 FAM-01 实现；其他业务模块目录中的 `.gitkeep` 仅用于保留空目录，不代表模块已实现。
+`modules/auth`、`modules/families`、`modules/children` 已包含对应实现；其他业务模块目录中的 `.gitkeep` 仅用于保留空目录，不代表模块已实现。
 
 ## 当前阶段与未实现功能
 
-AUTH-01/02 已完成微信登录与家长会话；FAM-01（Issue [#8](https://github.com/patricolour-debug/StudyOnTV-AI/issues/8)）已完成家庭创建、当前家庭查询、owner/parent/viewer 权限矩阵与 FamilyAccessGuard/Service。**尚未使用真实微信 AppID/AppSecret 进行联调**，测试使用 Mock Provider。以下功能**明确未实现**：
+AUTH-01/02 已完成微信登录与家长会话；FAM-01 已完成家庭创建/查询/授权；CHILD-01（Issue [#9](https://github.com/patricolour-debug/StudyOnTV-AI/issues/9)）已完成家庭内孩子档案 CRUD 与归属校验。**尚未使用真实微信 AppID/AppSecret 进行联调**，测试使用 Mock Provider。以下功能**明确未实现**：
 
 - 家庭成员邀请/加入/移除/角色修改、家庭转让、家庭归档/恢复 API。
-- 孩子档案、设备注册与扫码配对、设备凭证；任何孩子/设备业务 API。
-- 其他业务数据模型与业务表（孩子、设备、题库、任务、答题、报告等）。
+- 设备注册与扫码配对、设备凭证。
+- 孩子档案的物理删除、生日/性别/学校/地址等扩展资料。
+- 其他业务数据模型与业务表（设备、题库、任务、答题、报告等）。
 - Redis、BullMQ、refresh/logout/wechat-login 应用层限流。
 - AI 出题、结构化校验、题库与题目管理。
 - 学习任务、答题、自动批改、报告与通知。

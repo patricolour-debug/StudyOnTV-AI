@@ -75,6 +75,7 @@ model Family {
 
   createdBy User           @relation("FamilyCreator", fields: [createdByUserId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   members   FamilyMember[]
+  children  Child[]
 
   @@index([createdByUserId], map: "families_created_by_user_id_idx")
   @@index([status], map: "families_status_idx")
@@ -98,6 +99,47 @@ model FamilyMember {
   @@index([familyId, status], map: "family_members_family_id_status_idx")
   @@index([userId, status], map: "family_members_user_id_status_idx")
   @@map("family_members")
+}
+
+enum ChildGrade {
+  preschool
+  primary_1
+  primary_2
+  primary_3
+  primary_4
+  primary_5
+  primary_6
+  junior_1
+  junior_2
+  junior_3
+  senior_1
+  senior_2
+  senior_3
+  other
+
+  @@map("child_grade")
+}
+
+enum ChildStatus {
+  active
+  inactive
+
+  @@map("child_status")
+}
+
+model Child {
+  id        String      @id @default(uuid(7)) @db.Uuid
+  familyId  String      @map("family_id") @db.Uuid
+  nickname  String      @db.VarChar(50)
+  grade     ChildGrade
+  status    ChildStatus @default(active)
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  family Family @relation(fields: [familyId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([familyId, status], map: "children_family_id_status_idx")
+  @@map("children")
 }
 
 enum AuthSessionStatus {
