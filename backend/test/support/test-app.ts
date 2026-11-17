@@ -1,6 +1,7 @@
 import type { INestApplication, Type } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { AppModule } from '../../src/app.module.js';
+import { FamiliesModule } from '../../src/modules/families/families.module.js';
 import { configureApp } from '../../src/app.setup.js';
 import { JsonLogger } from '../../src/common/logging/json.logger.js';
 import {
@@ -44,7 +45,9 @@ export async function createTestApp(
   const logs = new MemoryLogWriter();
 
   let builder = Test.createTestingModule({
-    imports: [AppModule],
+    // FamiliesModule is imported explicitly so test-only controllers can
+    // resolve its exported guard/service providers from the testing root.
+    imports: [AppModule, FamiliesModule],
     controllers,
   })
     .overrideProvider(JsonLogger)

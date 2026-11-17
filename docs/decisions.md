@@ -286,3 +286,68 @@
 - **UnionID 自动合并账号**：UnionID 跨应用，直接合并会产生不可逆的错误账号关联。
 - **用 AppSecret 兼任加密/HMAC 密钥**：违反密钥分离，AppSecret 轮换会导致历史身份不可读。
 - **为微信登录新增第二套用户表/新 schema**：现有 `users` 字段与唯一约束已足够，新增表会破坏身份单一来源。
+
+## ADR-011：家庭访问授权与当前家庭选择策略
+
+- 状态：已决定（FAM-01）
+- 决策：家庭创建与 owner 成员关系在同一事务完成；家庭访问统一经过 `FamilyAccessService` 与 `FamilyAccessGuard`；当前家庭不持久化，通过请求级 `family_id` 选择；权限矩阵集中定义，非成员/不存在家庭统一 404。
+
+### 家庭创建事务
+
+- `POST /api/v1/families` 只接受 `name`，创建者来自 `request.auth.userId`，不信任客户端用户/角色/状态字段。
+- 在同一个 Prisma `$transaction` 中：校验用户 active → 插入 `families`（active）→ 插入 `family_members`（owner、active）。
+- 任一步失败整体回滚；必须避免没有 owner 的孤立家庭，也必须避免事务外补 owner。
+- 不新增 schema/migration；复用 `families`、`family_members`、唯一约束、索引和外键。
+
+### 当前家庭不持久化
+
+- 不新增 `current_family_id` 字段、家庭偏好表或全局默认家庭。
+- `GET /api/v1/families/current` 不传 `family_id` 时返回当前用户全部 active 家庭关系：
+  - 0 个：`families=[]`，`selected_family=null`。
+  - 1 个：自动设置 `selected_family`。
+  - 多个：`selected_family=null`，由客户端选择。
+- 传 `family_id` 时只对本次请求生效；后端重新校验 userId + familyId + active membership + active family + `family:read`。
+- 后续业务请求不得把上一次 `selected_family` 当成永久授权；每次请求重新校验成员关系。
+
+### 权限矩阵
+
+| 权限 | owner | parent | viewer |
+| --- | --- | --- | --- |
+| `family:read` | ✅ | ✅ | ✅ |
+| `family:manage_content` | ✅ | ✅ | ❌ |
+| `family:manage_members` | ✅ | ❌ | ❌ |
+| `family:manage_settings` | ✅ | ❌ | ❌ |
+
+- 权限集中在 `family-permissions.ts` 的 `hasFamilyPermission()`，Controller 不得散落 `if role === 'owner'`。
+- 未知角色或未知权限一律拒绝。
+- 本阶段只实际开放 family:read 对应接口；manage_content/manage_members/manage_settings 为后续 Issue 预留，不实现成员管理、邀请、移除、角色修改、家庭设置或归档 API。
+
+### FamilyAccessService 与 Guard
+
+- `FamilyAccessService` 是唯一授权入口：所有查询显式包含 `userId + familyId`，并校验 user active、membership active、family active。
+- `FamilyAccessGuard` 只消费 `request.auth.userId`，不解析/验签 JWT；必须与 `ParentAuthGuard` 组合使用。
+- Guard 支持路径 `:familyId` 和查询 `family_id`；同一请求多个来源不一致返回 400，非法 UUID 返回 400。
+- Guard 根据 `@RequireFamilyPermission()` metadata 检查集中权限矩阵，并将验证后的家庭上下文放入 request，供后续 Controller/Service 使用。
+- `@FamilyAccessOptional()` 只用于不指定目标家庭的当前家庭列表；Service 仍只查询当前 userId 的 active 关系。
+
+### 错误与信息隔离
+
+- 401：未登录或 Token/Session/User 无效。
+- 400：参数缺失/非法、family_id 冲突或非法 UUID、创建名称非法。
+- 404：家庭不存在、非成员、成员 removed、家庭 archived；这些场景使用相同错误消息，不泄露家庭是否存在、名称或成员信息。
+- 403：当前用户是 active 成员但角色没有所需权限。
+- 禁止仅凭 familyId 查询后就认为已授权；禁止客户端传 userId/role 决定身份或权限；禁止对所有用户返回完整家庭列表。
+
+### 为什么不做当前家庭持久化
+
+- 多家庭场景下，服务端持久化“当前家庭”会引入陈旧状态和跨设备一致性问题，也容易让业务误把选择当成授权凭证。
+- 请求级 `family_id` + 每次重新授权更简单、更安全，且不需要 migration。
+- 未来若产品确需记住客户端选择，应作为客户端偏好或独立设计，并仍以服务端成员校验为准。
+
+### 放弃方案
+
+- **新增 `current_family_id` 字段**：引入跨设备/陈旧授权风险，本任务不需要。
+- **全局默认家庭**：多家庭成员会被错误路由，且可能绕过显式选择。
+- **只在 Controller 检查角色**：Service 被其他入口调用时会失去授权保障。
+- **非成员返回 403 以区分存在性**：会泄露家庭是否存在，统一使用 404。
+- **创建家庭后再异步补 owner**：会产生孤立家庭，必须同事务。

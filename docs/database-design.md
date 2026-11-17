@@ -1,6 +1,6 @@
 # 数据库设计
 
-> 状态：BE-03 已建立 PostgreSQL 与迁移基础设施；DB-01 已实现 `users`、`families`、`family_members`；AUTH-01 已在现有 `users` 字段上实现微信身份加密/HMAC 登录；AUTH-02 已实现 `auth_sessions`、`refresh_tokens`、`auth_security_events`。家庭业务接口仍由后续 Issue 实现。
+> 状态：BE-03 已建立 PostgreSQL 与迁移基础设施；DB-01 已实现 `users`、`families`、`family_members`；AUTH-01/02 已实现认证与身份保护；FAM-01 已实现家庭创建、当前家庭查询和家庭访问授权（未新增表/字段）。孩子、设备等业务表仍由后续 Issue 实现。
 
 ## 技术选型
 
@@ -13,6 +13,7 @@
 
 - 已实现表：`users`、`families`、`family_members`、`auth_sessions`、`refresh_tokens`、`auth_security_events`。
 - **AUTH-01 未新增 schema 或 migration**：直接使用 DB-01 已定义的 `users` 身份字段。
+- **FAM-01 未新增 schema 或 migration**：直接使用已有 `families` / `family_members` 字段、唯一约束和索引；没有 `current_family_id` 字段。
 - 迁移：
   - `20261111000000_init`：空 baseline，仅建立迁移链。
   - `20261111073927_add_user_family_membership_models`：创建身份/家庭三张表、4 个枚举、索引与外键。
@@ -314,20 +315,38 @@ erDiagram
 - **session_key**：不落库、不返回客户端；Provider 只提取 OpenID/UnionID。
 - **多 AppID 边界**：当前按单一微信小程序 AppID 实现，OpenID HMAC 已包含 AppID 作用域；未来多 AppID 需要重新设计身份作用域、绑定与合并规则，可能新增 migration，本次不实现。
 
-## 家庭创建事务要求（后续服务实现）
+## 家庭创建事务与当前家庭选择（FAM-01 已实现）
 
-创建家庭时，家庭服务必须在**同一数据库事务**中完成：
+创建家庭时，`FamiliesService` 在**同一 Prisma `$transaction`** 中完成：
 
-1. 插入 `families`（`created_by_user_id` = 当前用户）；
-2. 插入 `family_members`（同一家庭、同一用户、`role = owner`、`status = active`）。
+1. 查询 `users`，确认用户存在且 `status = active`；
+2. 插入 `families`（`created_by_user_id` = 认证上下文用户、`status = active`）；
+3. 插入 `family_members`（同一家庭、同一用户、`role = owner`、`status = active`）；
+4. 返回家庭和 owner 成员关系。
 
-任一步失败必须整体回滚，避免出现没有 owner 的家庭或孤立成员关系。DB-01 只定义表结构与约束，不实现该服务。
+任一步失败整体回滚，不产生没有 owner 的家庭或孤立成员关系。集成测试通过临时 trigger 强制 owner member 插入失败，验证家庭记录也会回滚。
+
+### 家庭状态与成员状态
+
+- `families.status`：`active` / `archived`；只有 active 家庭可用于当前家庭查询和访问授权。
+- `family_members.status`：`active` / `removed`；removed 成员不能读取家庭。
+- `(family_id, user_id)` 唯一约束继续生效；同一用户在同一家庭只有一条成员记录。
+- 外键继续 `ON DELETE RESTRICT`，不改变删除策略。
+- 家庭创建者通过 `families.created_by_user_id` 记录；访问授权以 `family_members` 的 active owner/parent/viewer 关系为准。
+
+### 当前家庭选择
+
+- 本版本**不保存**用户永久 `current_family_id`，没有家庭选择偏好表。
+- `GET /api/v1/families/current` 不传 `family_id` 时返回当前用户所有 active 家庭关系；只有一个时自动选中，多个时为 null。
+- 传 `family_id` 时，服务层重新校验 userId + familyId + active membership + active family + `family:read`，只对本次请求生效。
+- 后续每个家庭业务请求都必须重新校验成员关系，不能把上一次 `selected_family` 当作永久授权。
 
 ## 已实现与未来规划边界
 
 | 范围 | 表 | 状态 |
 | --- | --- | --- |
 | 身份与家庭核心 | `users`、`families`、`family_members` | ✅ DB-01 已实现 |
+| 家庭基础 API | 现有 `families` / `family_members` | ✅ FAM-01 已实现（无新表） |
 | 微信身份登录 | 现有 `users` 身份字段 | ✅ AUTH-01 已实现（无新表） |
 | 家长认证会话 | `auth_sessions`、`refresh_tokens`、`auth_security_events` | ✅ AUTH-02 已实现 |
 | 孩子档案 | `children` | 后续 Issue #9 |
