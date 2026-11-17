@@ -127,10 +127,15 @@ export class DevicePairingService {
     });
     const now = new Date();
 
+    if (!pairing) {
+      throw this.badRequest('配对码无效或已过期');
+    }
+    if (pairing.expiresAt <= now && pairing.status === 'pending') {
+      await this.markExpired(pairing.id);
+      throw this.badRequest('配对码无效或已过期');
+    }
     if (
-      !pairing ||
       pairing.status !== 'pending' ||
-      pairing.expiresAt <= now ||
       pairing.device.status !== 'pending_pairing'
     ) {
       throw this.badRequest('配对码无效或已过期');
@@ -180,10 +185,15 @@ export class DevicePairingService {
     });
     const now = new Date();
 
+    if (!pairing) {
+      throw this.badRequest('配对失败');
+    }
+    if (pairing.expiresAt <= now && pairing.status === 'confirmed') {
+      await this.markExpired(pairing.id);
+      throw this.badRequest('配对失败');
+    }
     if (
-      !pairing ||
       pairing.status !== 'confirmed' ||
-      pairing.expiresAt <= now ||
       pairing.device.status !== 'pending_pairing' ||
       !pairing.confirmedFamilyId
     ) {
@@ -303,6 +313,17 @@ export class DevicePairingService {
       refresh_token: refreshToken,
       credential_expires_at: credentialExpiresAt,
     };
+  }
+
+  private async markExpired(pairingId: string): Promise<void> {
+    await this.database.prisma.devicePairing.updateMany({
+      where: {
+        id: pairingId,
+        status: { in: ['pending', 'confirmed'] },
+        expiresAt: { lte: new Date() },
+      },
+      data: { status: 'expired' },
+    });
   }
 
   private badRequest(message: string): AppException {
