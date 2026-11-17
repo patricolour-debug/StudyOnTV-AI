@@ -3,6 +3,7 @@ import type { FamilyMemberRole } from '../../generated/prisma/enums.js';
 import {
   FAMILY_PERMISSIONS,
   hasFamilyPermission,
+  isFamilyPermission,
   type FamilyPermission,
 } from './family-permissions.js';
 
@@ -25,6 +26,14 @@ describe('family permissions', () => {
     expect(hasFamilyPermission('viewer', 'family:manage_content')).toBe(false);
     expect(hasFamilyPermission('viewer', 'family:manage_members')).toBe(false);
     expect(hasFamilyPermission('viewer', 'family:manage_settings')).toBe(false);
+  });
+
+  it('recognizes only declared permissions', () => {
+    for (const permission of FAMILY_PERMISSIONS) {
+      expect(isFamilyPermission(permission)).toBe(true);
+    }
+    expect(isFamilyPermission(undefined)).toBe(false);
+    expect(isFamilyPermission('family:unknown')).toBe(false);
   });
 
   it('rejects unknown roles and permissions', () => {

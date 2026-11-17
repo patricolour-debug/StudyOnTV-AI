@@ -28,3 +28,10 @@ export function hasFamilyPermission(
   const permissions = FAMILY_ROLE_PERMISSIONS[role];
   return permissions ? permissions.has(permission) : false;
 }
+
+export function isFamilyPermission(value: unknown): value is FamilyPermission {
+  return (
+    typeof value === 'string' &&
+    (FAMILY_PERMISSIONS as readonly string[]).includes(value)
+  );
+}

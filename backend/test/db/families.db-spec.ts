@@ -415,6 +415,41 @@ describe('Families HTTP and PostgreSQL integration', () => {
     ).toBe(first.id);
   });
 
+  it('requires a valid permission declaration and keeps optional routes protected', async () => {
+    const owner = await createUser();
+    const familyId = await createFamilyDirect(owner.id, 'Metadata Family');
+
+    const noPermission = await api()
+      .get(`/api/v1/__family_probe__/${familyId}/no-permission`)
+      .set('Authorization', auth(owner.token))
+      .expect(403);
+    expect((noPermission.body as ApiEnvelope<unknown>).code).toBe(40300);
+
+    const withPermission = await api()
+      .get(`/api/v1/__family_probe__/${familyId}`)
+      .set('Authorization', auth(owner.token))
+      .expect(200);
+    expect(
+      (withPermission.body as ApiEnvelope<{ role: string }>).data.role,
+    ).toBe('owner');
+
+    const optionalRead = await api()
+      .get('/api/v1/__family_probe__/optional/read')
+      .set('Authorization', auth(owner.token))
+      .expect(200);
+    expect((optionalRead.body as ApiEnvelope<{ ok: boolean }>).data.ok).toBe(
+      true,
+    );
+
+    const optionalNoPermission = await api()
+      .get('/api/v1/__family_probe__/optional/no-permission')
+      .set('Authorization', auth(owner.token))
+      .expect(403);
+    expect((optionalNoPermission.body as ApiEnvelope<unknown>).code).toBe(
+      40300,
+    );
+  });
+
   it('enforces viewer read and denied manage-settings permissions through the guard', async () => {
     const owner = await createUser();
     const viewer = await createUser();

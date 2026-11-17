@@ -19,6 +19,7 @@ import {
 } from './family.constants.js';
 import {
   hasFamilyPermission,
+  isFamilyPermission,
   type FamilyPermission,
 } from './family-permissions.js';
 import type { RequestWithFamily } from './interfaces/request-with-family.interface.js';
@@ -47,6 +48,17 @@ export class FamilyAccessGuard implements CanActivate {
       );
     }
 
+    const permission = this.reflector.getAllAndOverride<FamilyPermission>(
+      FAMILY_PERMISSION_METADATA,
+      [context.getHandler(), context.getClass()],
+    );
+
+    // A route protected by this guard must declare a valid permission. Missing
+    // or malformed metadata is a configuration error and must fail closed.
+    if (!isFamilyPermission(permission)) {
+      throw this.forbidden();
+    }
+
     const familyId = this.resolveFamilyId(request);
     const optional = this.reflector.getAllAndOverride<boolean>(
       FAMILY_ACCESS_OPTIONAL_METADATA,
@@ -54,6 +66,8 @@ export class FamilyAccessGuard implements CanActivate {
     );
 
     if (!familyId) {
+      // Optional only permits a route to omit a target; it never removes the
+      // permission declaration requirement above.
       if (optional) {
         return true;
       }
@@ -68,20 +82,9 @@ export class FamilyAccessGuard implements CanActivate {
       userId,
       familyId,
     );
-    const permission = this.reflector.getAllAndOverride<FamilyPermission>(
-      FAMILY_PERMISSION_METADATA,
-      [context.getHandler(), context.getClass()],
-    );
 
-    if (
-      permission &&
-      !hasFamilyPermission(familyContext.member.role, permission)
-    ) {
-      throw new AppException(
-        HttpStatus.FORBIDDEN,
-        ErrorCode.FORBIDDEN,
-        FAMILY_FORBIDDEN_MESSAGE,
-      );
+    if (!hasFamilyPermission(familyContext.member.role, permission)) {
+      throw this.forbidden();
     }
 
     request.familyContext = familyContext;
@@ -131,6 +134,14 @@ export class FamilyAccessGuard implements CanActivate {
       HttpStatus.BAD_REQUEST,
       ErrorCode.BAD_REQUEST,
       FAMILY_INVALID_MESSAGE,
+    );
+  }
+
+  private forbidden(): AppException {
+    return new AppException(
+      HttpStatus.FORBIDDEN,
+      ErrorCode.FORBIDDEN,
+      FAMILY_FORBIDDEN_MESSAGE,
     );
   }
 }

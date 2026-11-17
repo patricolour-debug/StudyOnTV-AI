@@ -13,7 +13,8 @@ export function RequireFamilyPermission(
 
 /**
  * Allows a route to omit a target family (for example GET /families/current
- * without family_id). The service must still only return the user's own data.
+ * without family_id). It does not remove FamilyAccessGuard's requirement for a
+ * valid @RequireFamilyPermission() declaration.
  */
 export function FamilyAccessOptional(): ReturnType<typeof SetMetadata> {
   return SetMetadata(FAMILY_ACCESS_OPTIONAL_METADATA, true);

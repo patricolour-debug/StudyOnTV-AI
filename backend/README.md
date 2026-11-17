@@ -384,7 +384,7 @@ Content-Type: application/json
 - `POST /api/v1/families`：创建家庭；创建者自动成为 owner；Family 与 owner membership 在同一 Prisma 事务中完成。
 - `GET /api/v1/families/current`：返回当前用户所有有效家庭；可选 `?family_id=<uuid>` 在本次请求选择家庭。
 - `FamilyAccessService`：统一校验 user active + family member active + family active + 所需权限。
-- `FamilyAccessGuard`：与 `ParentAuthGuard` 组合使用，支持路径 `:familyId` / 查询 `family_id`，冲突或非法 UUID 返回 400。
+- `FamilyAccessGuard`：与 `ParentAuthGuard` 组合使用，支持路径 `:familyId` / 查询 `family_id`，冲突或非法 UUID 返回 400；路由必须声明有效的 `@RequireFamilyPermission()`，缺失/非法声明一律 403。`@FamilyAccessOptional()` 只允许省略 family_id，不绕过权限声明。
 - 集中权限矩阵（`family-permissions.ts`）。
 
 权限：

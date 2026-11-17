@@ -375,7 +375,7 @@ ParentAuthGuard（JWT + session + user active）
   → Controller/Service 只使用已授权上下文与 request.auth
 ```
 
-`GET /families/current` 不传 family_id 时使用 `@FamilyAccessOptional()`：Guard 不选择某个家庭，但 Service 仍只查询当前 userId 的 active 成员关系；传 family_id 时执行完整授权。
+`GET /families/current` 不传 family_id 时使用 `@FamilyAccessOptional()`：它只允许省略目标家庭，不绕过权限声明检查；Guard 仍要求 `@RequireFamilyPermission('family:read')`，Service 仍只查询当前 userId 的 active 成员关系。传 family_id 时执行完整授权。
 
 **权限矩阵**
 

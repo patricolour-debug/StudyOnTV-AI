@@ -327,8 +327,8 @@
 - `FamilyAccessService` 是唯一授权入口：所有查询显式包含 `userId + familyId`，并校验 user active、membership active、family active。
 - `FamilyAccessGuard` 只消费 `request.auth.userId`，不解析/验签 JWT；必须与 `ParentAuthGuard` 组合使用。
 - Guard 支持路径 `:familyId` 和查询 `family_id`；同一请求多个来源不一致返回 400，非法 UUID 返回 400。
-- Guard 根据 `@RequireFamilyPermission()` metadata 检查集中权限矩阵，并将验证后的家庭上下文放入 request，供后续 Controller/Service 使用。
-- `@FamilyAccessOptional()` 只用于不指定目标家庭的当前家庭列表；Service 仍只查询当前 userId 的 active 关系。
+- Guard 必须存在有效的 `@RequireFamilyPermission()` 声明；缺失或非法声明一律 403，不能默认放行。根据该 metadata 检查集中权限矩阵，并将验证后的家庭上下文放入 request。
+- `@FamilyAccessOptional()` 只允许不指定目标家庭（当前家庭列表）；它不绕过权限声明，Guard 仍要求有效 `@RequireFamilyPermission('family:read')`，Service 仍只查询当前 userId 的 active 关系。
 
 ### 错误与信息隔离
 
