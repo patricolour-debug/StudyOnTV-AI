@@ -220,10 +220,11 @@ backend/src/
 6. 后续请求通过 `Authorization: Bearer <access_token>` 认证。
 
 约束：
-- 微信 AppSecret 只存服务端密钥管理系统/环境变量，不进入小程序包。
-- access token 建议短时有效（例如 15–30 分钟）；refresh token 采用轮换与重放检测。实际时长可按安全评审调整。
-- refresh token 应以安全摘要存储；登出、封禁或检测到重放时撤销对应会话。
-- 不把微信 openid/unionid 当作业务主键直接暴露给客户端。
+- 微信 AppSecret 只存服务端密钥管理系统/环境变量，不进入小程序包；客户端不得直接调用微信 `jscode2session`。
+- 微信登录 code 只由服务端验证；无效/重复使用 code 返回统一未认证错误，微信超时/故障/限流分别返回受控 503/429。
+- access token 默认 600 秒；refresh token 默认 30 天并采用原子轮换与重放检测。
+- refresh token 只存 HMAC 摘要；登出、封禁或检测到重放时撤销对应会话。
+- OpenID/UnionID 使用 AES-256-GCM 加密存储、HMAC-SHA256 摘要查询；不把微信身份当作业务主键直接暴露给客户端。
 
 ### 4.2 家庭授权模型
 
@@ -247,7 +248,7 @@ MVP 不要求学生独立注册账号。学生由家长创建档案，设备启�
 
 ### 4.4 家长会话与 Token 轮换（AUTH-02 已实现）
 
-微信 `code` 换取 OpenID 的登录流程仍由 Issue #6 实现；AUTH-02 已提供登录后统一使用的会话签发基础设施。微信登录只能调用 `AuthSessionService.createParentSession(userId, requestContext)`，不得自行签发 JWT 或生成 Refresh Token。
+AUTH-02 提供登录后统一使用的会话签发基础设施。微信登录（4.5）只能调用 `AuthSessionService.createParentSession(userId, requestContext)`，不得自行签发 JWT 或生成 Refresh Token。
 
 **Access Token**
 
@@ -276,7 +277,60 @@ MVP 不要求学生独立注册账号。学生由家长创建档案，设备启�
 - 新增 `auth_sessions`、`refresh_tokens`、`auth_security_events`，外键全部 `RESTRICT`，历史安全记录不物理删除。
 - `JWT_ACCESS_SECRET`、`REFRESH_TOKEN_PEPPER` 必须独立且至少 32 字节；staging/production 缺失时启动失败，development/test 缺失时认证操作失败关闭。
 - 家长 Access Token 与未来设备凭证完全分离，设备不得复用 `parent_access` 类型或家长 JWT Secret。
-- 本阶段未接入 Redis 限流；后续应针对 `refresh` / `logout` 增加限流与异常检测。
+- 本阶段未接入 Redis 限流；后续应针对 `refresh` / `logout` / `wechat-login` 增加限流与异常检测。
+
+### 4.5 微信登录服务链路（AUTH-01 已实现）
+
+```mermaid
+sequenceDiagram
+  participant M as 微信小程序
+  participant A as 后端 AuthController
+  participant P as WeChatAuthProvider
+  participant W as 微信 jscode2session
+  participant C as WechatIdentityCryptoService
+  participant D as PostgreSQL users
+  participant S as AuthSessionService
+  M->>A: POST /api/v1/auth/wechat-login { code }
+  A->>P: exchangeCode(code)
+  P->>W: GET jscode2session (AppID/Secret/code)
+  W-->>P: openid + 可选 unionid
+  P-->>A: WeChatIdentity（不含 session_key）
+  A->>C: AES-256-GCM 加密 + HMAC 摘要
+  A->>D: 按 wechat_openid_hash 查找
+  alt 用户不存在
+    A->>D: 创建 users（P2002 时重查）
+  end
+  A->>S: createParentSession(userId)
+  S-->>A: Access/Refresh Token
+  A-->>M: user.id + 会话凭证
+```
+
+**Provider 职责**
+
+- `HttpWechatAuthProvider` 使用 Node.js 原生 `fetch` 调用官方接口，超时由 `WECHAT_API_TIMEOUT_MS`（默认 5000ms）控制，使用 `AbortSignal`；不自动重试已使用的 code。
+- 只提取 `openid` / 可选 `unionid`，**丢弃 `session_key`**；不记录请求 URL、code、AppSecret、上游响应或 `errmsg`。
+- 无效/重复 code → `invalid_code`；限流 → `rate_limited`；超时/网络/HTTP 失败/系统繁忙/JSON 或字段异常 → 受控不可用错误。
+- Provider 通过 `WECHAT_AUTH_PROVIDER` token 注入，可被测试 Mock 替换；测试不访问真实微信服务。
+
+**身份保护**
+
+- OpenID 和 UnionID 分别使用 AES-256-GCM 加密，格式 `v1.<key_id>.<nonce>.<ciphertext>.<tag>`；12 字节随机 nonce，16 字节认证标签，版本+key_id 作为 AAD。
+- HMAC-SHA256 查询摘要：OpenID 输入包含 `WECHAT_APP_ID` 作用域，UnionID 使用独立域；两者使用独立的 `WECHAT_ID_HASH_PEPPER`。
+- 加密密钥与 HMAC 密钥为 Base64URL 编码 32 字节值，必须不同且不同于 JWT Secret / Refresh Pepper；staging/production 缺失或不合法时启动失败，development/test 登录失败关闭。
+- 数据库不保存明文 OpenID/UnionID、session_key 或 AppSecret；响应不返回身份密文/摘要。
+
+**用户查找与并发**
+
+- 主查找键为 `users.wechat_openid_hash`；命中则复用 `users.id`，不按 UnionID 自动合并。
+- 未命中时先加密/HMAC 再创建；并发首次登录由 `users_wechat_openid_hash_key` 唯一约束保护，捕获 Prisma `P2002` 后重新查询已有用户，两个请求最终使用同一 `user_id`，并各自调用会话服务创建独立 Session。
+- UnionID 可缺失；已有用户缺少 UnionID 时在 `wechat_unionid_hash IS NULL` 条件下补全；已有不同 UnionID 不覆盖、不合并，仅记录不含身份值的告警。
+- 查找到 `status=disabled` 用户时仍调用 `createParentSession`，由 AUTH-02 拒绝签发，不创建新用户绕过停用。
+- 上游失败发生在用户创建之前，不会产生用户或 Session；会话创建失败允许保留已创建的用户记录，后续登录复用。
+
+**日志边界**
+
+- 只记录 request_id、Provider 成功/失败类别、用户新建/复用状态、内部 user_id；不记录 code、OpenID、UnionID、session_key、完整微信 URL、上游响应、身份密文/摘要、Access/Refresh Token 或密钥。
+- 本阶段未做真实微信 AppID/AppSecret 联调；Mock Provider 测试不等同于真实微信联调。
 
 ---
 
@@ -569,7 +623,7 @@ erDiagram
 | wrong_questions | id, family_id, child_id, question_id, latest_answer_id | 错题索引 |
 | audit_logs | id, family_id, actor_type, actor_id, action, target_type, target_id | 审计日志 |
 
-> DB-01 已实现 `users`、`families`、`family_members`；AUTH-02 已实现 `auth_sessions`、`refresh_tokens`、`auth_security_events`；其余表仍为规划，由后续 Issue 创建。
+> DB-01 已实现 `users`、`families`、`family_members`；AUTH-01 在现有 `users` 字段上实现微信登录（无新表）；AUTH-02 已实现 `auth_sessions`、`refresh_tokens`、`auth_security_events`；其余表仍为规划，由后续 Issue 创建。
 
 ### 8.3 数据库设计约束
 

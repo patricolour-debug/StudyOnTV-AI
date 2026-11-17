@@ -1,17 +1,18 @@
 # 数据库设计
 
-> 状态：BE-03 已建立 PostgreSQL 与迁移基础设施；DB-01 已实现 `users`、`families`、`family_members`；AUTH-02 已实现 `auth_sessions`、`refresh_tokens`、`auth_security_events`。微信登录和家庭业务接口仍由后续 Issue 实现。
+> 状态：BE-03 已建立 PostgreSQL 与迁移基础设施；DB-01 已实现 `users`、`families`、`family_members`；AUTH-01 已在现有 `users` 字段上实现微信身份加密/HMAC 登录；AUTH-02 已实现 `auth_sessions`、`refresh_tokens`、`auth_security_events`。家庭业务接口仍由后续 Issue 实现。
 
 ## 技术选型
 
 - 数据库：PostgreSQL 17（本地开发使用 `postgres:17-alpine`）。
 - ORM / 迁移工具：Prisma 7.10.1（`prisma-client` 生成器 + `@prisma/adapter-pg` + `pg`）。
 - schema 与 migrations 统一由 Prisma 管理，不引入第二个 ORM，不使用 schema 自动同步替代正式迁移。
-- 决策记录见 `docs/decisions.md` ADR-007（ORM/迁移）、ADR-008（身份与家庭模型）与 ADR-009（认证 Token 与会话）。
+- 决策记录见 `docs/decisions.md` ADR-007（ORM/迁移）、ADR-008（身份与家庭模型）、ADR-009（认证 Token 与会话）与 ADR-010（微信登录与身份保护）。
 
 ## 当前 schema 状态
 
 - 已实现表：`users`、`families`、`family_members`、`auth_sessions`、`refresh_tokens`、`auth_security_events`。
+- **AUTH-01 未新增 schema 或 migration**：直接使用 DB-01 已定义的 `users` 身份字段。
 - 迁移：
   - `20261111000000_init`：空 baseline，仅建立迁移链。
   - `20261111073927_add_user_family_membership_models`：创建身份/家庭三张表、4 个枚举、索引与外键。
@@ -135,10 +136,10 @@ erDiagram
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | `uuid` | 否 | 无（Prisma 生成 UUIDv7） | 内部用户主键，绝不使用微信标识作为业务主键 |
-| `wechat_openid_encrypted` | `text` | 否 | 无 | 应用层加密后的 OpenID 密文；禁止明文 |
-| `wechat_openid_hash` | `varchar(128)` | 否 | 无 | OpenID 的 HMAC 摘要（十六进制），用于身份查找；唯一 |
-| `wechat_unionid_encrypted` | `text` | 是 | 无 | 可空的加密 UnionID 密文 |
-| `wechat_unionid_hash` | `varchar(128)` | 是 | 无 | 可空的 UnionID HMAC 摘要；仅普通索引，不设唯一 |
+| `wechat_openid_encrypted` | `text` | 否 | 无 | AES-256-GCM OpenID 密文，格式 `v1.<key_id>.<nonce>.<ciphertext>.<tag>`；禁止明文 |
+| `wechat_openid_hash` | `varchar(128)` | 否 | 无 | OpenID 的 HMAC-SHA256 摘要（含 AppID 作用域，十六进制），主查找键；唯一 |
+| `wechat_unionid_encrypted` | `text` | 是 | 无 | 可空的 AES-256-GCM UnionID 密文 |
+| `wechat_unionid_hash` | `varchar(128)` | 是 | 无 | 可空的 UnionID HMAC-SHA256 摘要；仅普通索引，不设唯一，不用于自动合并 |
 | `status` | `user_status` | 否 | `active` | 用户状态：`active` / `disabled` |
 | `created_at` | `timestamptz(3)` | 否 | `CURRENT_TIMESTAMP` | 创建时间 |
 | `updated_at` | `timestamptz(3)` | 否 | 无（Prisma 更新） | 更新时间，由 Prisma Client 维护 |
@@ -297,15 +298,21 @@ erDiagram
 8. 审计写入在安全撤销事务提交之后执行；审计失败不会回滚已完成的撤销，但会以受控 500 失败关闭并记录服务端错误，不谎报成功。
 9. 未来应针对 `refresh` / `logout` 增加限流（如 IP + Token 维度），本阶段未接入 Redis。
 
-## 微信身份标识存储与查询策略
+## 微信身份标识存储与查询策略（AUTH-01 已实现）
 
-- **不明文存储**：OpenID / UnionID 仅以应用层加密后的密文写入 `*_encrypted` 字段。
+- **不明文存储**：OpenID / UnionID 由 `WechatIdentityCryptoService` 使用 AES-256-GCM 加密后写入 `wechat_openid_encrypted` / `wechat_unionid_encrypted`。数据库、日志、审计事件和 API 响应中均不出现明文微信身份。
 - **不可作为业务 ID**：微信标识不作为主键、公开业务 ID 或 API 路径参数；内部用户统一使用 `users.id`。
-- **HMAC 查询摘要**：`wechat_openid_hash` / `wechat_unionid_hash` 存放 HMAC 摘要（十六进制，字段长度兼容 SHA-256/SHA-512），用于等值查找，不保存可逆明文。
-- **唯一性**：OpenID 摘要唯一，确保同一微信身份不能重复创建内部用户；UnionID 摘要只建普通索引，当前不设唯一约束，避免在多应用/多身份场景下产生不可逆的业务限制。
-- **密钥管理**：加密密钥与 HMAC 密钥由密钥管理服务/环境变量注入，绝不入库、不写日志；密文建议带密钥版本前缀以支持轮换。
-- **轮换**：轮换密钥需要重加密 `*_encrypted` 并重新计算对应 HMAC 摘要；轮换方案由后续身份安全 Issue 实现。
-- **实现边界**：DB-01 只定义字段与约束，不实现加密服务、HMAC 服务、微信 API 或密钥管理；测试使用模拟密文与测试 HMAC 摘要。
+- **密文格式**：`v1.<key_id>.<nonce_base64url>.<ciphertext_base64url>.<tag_base64url>`。每次加密生成独立 12 字节 nonce，使用 16 字节 GCM 认证标签；版本和 `key_id` 作为 AAD 绑定，篡改密文/标签会解密失败。
+- **HMAC 查询摘要**：`wechat_openid_hash` / `wechat_unionid_hash` 保存 HMAC-SHA256 十六进制摘要，用于等值查找，不保存可逆明文。
+  - OpenID：`HMAC-SHA256(WECHAT_ID_HASH_PEPPER, "openid:" + WECHAT_APP_ID + ":" + openid)`
+  - UnionID：`HMAC-SHA256(WECHAT_ID_HASH_PEPPER, "unionid:" + unionid)`
+- **唯一性**：OpenID 摘要唯一，确保同一微信身份不能重复创建内部用户；并发首次登录发生唯一键冲突（Prisma `P2002`）时重新查询已有用户，不产生重复用户。UnionID 摘要只建普通索引，当前不设唯一约束，且不用于自动合并账号。
+- **主查找键**：`wechat_openid_hash`；UnionID 仅作为可选身份补充，不要求微信一定返回。
+- **UnionID 补全**：已有用户此前无 UnionID、后续登录取得 UnionID 时，在 `wechat_unionid_hash IS NULL` 条件下安全补充；已有不同 UnionID 时记录受控告警但不覆盖、不合并。
+- **密钥管理**：`WECHAT_ID_ENCRYPTION_KEY` 和 `WECHAT_ID_HASH_PEPPER` 均为 Base64URL 编码的 32 字节密钥，从环境变量注入；两者必须不同，也不得与 JWT Secret、Refresh Token Pepper 相同。密钥不入库、不写日志。
+- **密钥轮换**：密文格式带版本和密钥 ID，为未来重加密/轮换保留空间；完整轮换后台机制尚未实现。
+- **session_key**：不落库、不返回客户端；Provider 只提取 OpenID/UnionID。
+- **多 AppID 边界**：当前按单一微信小程序 AppID 实现，OpenID HMAC 已包含 AppID 作用域；未来多 AppID 需要重新设计身份作用域、绑定与合并规则，可能新增 migration，本次不实现。
 
 ## 家庭创建事务要求（后续服务实现）
 
@@ -321,6 +328,7 @@ erDiagram
 | 范围 | 表 | 状态 |
 | --- | --- | --- |
 | 身份与家庭核心 | `users`、`families`、`family_members` | ✅ DB-01 已实现 |
+| 微信身份登录 | 现有 `users` 身份字段 | ✅ AUTH-01 已实现（无新表） |
 | 家长认证会话 | `auth_sessions`、`refresh_tokens`、`auth_security_events` | ✅ AUTH-02 已实现 |
 | 孩子档案 | `children` | 后续 Issue #9 |
 | 设备与配对 | `devices`、`device_pairings`、`device_credentials` | 后续 Issue |

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/require-await -- test doubles resolve synchronously */
 import { randomUUID } from 'node:crypto';
 import { SignJWT } from 'jose';
 import request from 'supertest';
@@ -9,7 +10,12 @@ import {
   TEST_JWT_ACCESS_SECRET,
 } from './support/auth-test-config.js';
 import { AuthProbeController } from './support/auth-probe.controller.js';
+import { MockWeChatAuthProvider } from './support/mock-wechat-provider.js';
 import { createTestApp, type TestAppContext } from './support/test-app.js';
+import {
+  WechatProviderError,
+  WechatProviderErrorKind,
+} from '../src/modules/auth/wechat/wechat-auth.provider.js';
 
 interface ErrorBody {
   code: number;
@@ -45,9 +51,12 @@ async function signedToken(
 
 describe('Parent authentication guard (HTTP e2e)', () => {
   let ctx: TestAppContext;
+  const wechatProvider = new MockWeChatAuthProvider();
 
   beforeAll(async () => {
-    ctx = await createTestApp([AuthProbeController]);
+    ctx = await createTestApp([AuthProbeController], {
+      wechatProvider,
+    });
   });
 
   afterAll(async () => {
@@ -158,5 +167,101 @@ describe('Parent authentication guard (HTTP e2e)', () => {
     const body = response.body as ErrorBody;
     expect(body.request_id).toBe('auth-request-0001');
     expect(response.headers['x-request-id']).toBe('auth-request-0001');
+  });
+});
+
+describe('WeChat login HTTP errors (e2e)', () => {
+  let ctx: TestAppContext;
+  const wechatProvider = new MockWeChatAuthProvider();
+
+  beforeAll(async () => {
+    ctx = await createTestApp([AuthProbeController], {
+      wechatProvider,
+    });
+  });
+
+  afterAll(async () => {
+    await ctx.app.close();
+  });
+
+  function login(code: unknown): request.Test {
+    return request(ctx.app.getHttpServer() as App)
+      .post('/api/v1/auth/wechat-login')
+      .send({ code });
+  }
+
+  it('rejects a missing or blank code with the unified validation error', async () => {
+    const missing = await request(ctx.app.getHttpServer() as App)
+      .post('/api/v1/auth/wechat-login')
+      .send({})
+      .expect(400);
+    expect((missing.body as ErrorBody).code).toBe(40000);
+
+    const blank = await login('   ').expect(400);
+    expect((blank.body as ErrorBody).code).toBe(40000);
+
+    const tooLong = await login('x'.repeat(513)).expect(400);
+    expect((tooLong.body as ErrorBody).code).toBe(40000);
+  });
+
+  it('rejects an invalid code with a generic 401', async () => {
+    wechatProvider.handler = async () => {
+      throw new WechatProviderError(WechatProviderErrorKind.INVALID_CODE);
+    };
+    const response = await login('invalid-code').expect(401);
+    const body = response.body as ErrorBody;
+
+    expect(body.code).toBe(40100);
+    expect(body.message).toBe('微信登录凭证无效');
+    expect(JSON.stringify(body)).not.toContain('invalid-code');
+  });
+
+  it('maps WeChat rate limits to 429', async () => {
+    wechatProvider.handler = async () => {
+      throw new WechatProviderError(WechatProviderErrorKind.RATE_LIMITED);
+    };
+    const response = await login('rate-limited-code').expect(429);
+    expect((response.body as ErrorBody).code).toBe(42900);
+  });
+
+  it('maps upstream timeout and unavailability to a controlled 503', async () => {
+    wechatProvider.handler = async () => {
+      throw new WechatProviderError(WechatProviderErrorKind.TIMEOUT);
+    };
+    const timeout = await login('timeout-code').expect(503);
+    expect((timeout.body as ErrorBody).code).toBe(50000);
+
+    wechatProvider.handler = async () => {
+      throw new WechatProviderError(WechatProviderErrorKind.UNAVAILABLE);
+    };
+    const unavailable = await login('unavailable-code').expect(503);
+    expect((unavailable.body as ErrorBody).code).toBe(50000);
+  });
+
+  it('does not log or echo the login code or upstream details', async () => {
+    const sensitiveCode = 'wechat-sensitive-code-0001';
+    wechatProvider.handler = async () => {
+      throw new WechatProviderError(WechatProviderErrorKind.INVALID_CODE);
+    };
+
+    const response = await login(sensitiveCode).expect(401);
+
+    expect(JSON.stringify(response.body)).not.toContain(sensitiveCode);
+    expect(ctx.logs.lines.join('\n')).not.toContain(sensitiveCode);
+  });
+
+  it('propagates request_id on login failures', async () => {
+    wechatProvider.handler = async () => {
+      throw new WechatProviderError(WechatProviderErrorKind.INVALID_CODE);
+    };
+    const response = await request(ctx.app.getHttpServer() as App)
+      .post('/api/v1/auth/wechat-login')
+      .set('X-Request-Id', 'wechat-login-request-0001')
+      .send({ code: 'request-id-code' })
+      .expect(401);
+
+    const body = response.body as ErrorBody;
+    expect(body.request_id).toBe('wechat-login-request-0001');
+    expect(response.headers['x-request-id']).toBe('wechat-login-request-0001');
   });
 });

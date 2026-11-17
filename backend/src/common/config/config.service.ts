@@ -70,4 +70,28 @@ export class AppConfigService {
   get authJwtAudience(): string {
     return this.get('AUTH_JWT_AUDIENCE');
   }
+
+  get wechatAppId(): string | undefined {
+    return this.get('WECHAT_APP_ID');
+  }
+
+  get wechatAppSecret(): string | undefined {
+    return this.get('WECHAT_APP_SECRET');
+  }
+
+  get wechatIdentityEncryptionKey(): string | undefined {
+    return this.get('WECHAT_ID_ENCRYPTION_KEY');
+  }
+
+  get wechatIdentityEncryptionKeyId(): string | undefined {
+    return this.get('WECHAT_ID_ENCRYPTION_KEY_ID');
+  }
+
+  get wechatIdHashPepper(): string | undefined {
+    return this.get('WECHAT_ID_HASH_PEPPER');
+  }
+
+  get wechatApiTimeoutMs(): number {
+    return this.get('WECHAT_API_TIMEOUT_MS');
+  }
 }
