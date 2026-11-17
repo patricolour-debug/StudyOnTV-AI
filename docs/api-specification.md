@@ -150,6 +150,101 @@
 
 Token 失败统一使用 `40100` 和通用消息，避免泄露用户、Session 或 Token 状态；更细的内部原因只写入受控安全日志。所有响应包含 `request_id`，并遵循统一错误结构。
 
+## 家庭接口（FAM-01 已实现）
+
+家庭接口均要求家长 Access Token：`Authorization: Bearer <access_token>`，并经过 `ParentAuthGuard` 后，家庭范围接口再经过 `FamilyAccessGuard`。创建者/访问者身份只来自 `request.auth.userId`。
+
+### POST `/api/v1/families`
+
+请求：
+
+```json
+{ "name": "我的家庭" }
+```
+
+- `name` 必填、字符串；服务端去除首尾空白后长度必须为 1–100。
+- 全局 `ValidationPipe` 使用 `whitelist + forbidNonWhitelisted`；`user_id`、`role`、`status`、`created_by_user_id`、`family_id` 等未知字段直接 400，不得改变创建者或 owner 角色。
+- Family 与 owner `family_members` 在同一数据库事务中创建。
+
+成功（HTTP 201）：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "id": "family-uuid",
+    "name": "我的家庭",
+    "status": "active",
+    "role": "owner",
+    "created_at": "2026-11-17T12:00:00.000Z"
+  },
+  "request_id": "req_xxx"
+}
+```
+
+不返回创建者或其他用户身份信息。
+
+### GET `/api/v1/families/current`
+
+可选查询参数：`family_id=<uuid>`。当前家庭**不持久化**，仅在本次请求生效。
+
+不传 `family_id` 时返回当前用户所有有效家庭：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "families": [
+      {
+        "id": "family-uuid-1",
+        "name": "家庭 A",
+        "role": "owner",
+        "joined_at": "2026-11-17T12:00:00.000Z"
+      },
+      {
+        "id": "family-uuid-2",
+        "name": "家庭 B",
+        "role": "parent",
+        "joined_at": "2026-11-17T12:00:00.000Z"
+      }
+    ],
+    "selected_family": null
+  },
+  "request_id": "req_xxx"
+}
+```
+
+选择规则：
+
+- 无有效家庭：`families=[]`，`selected_family=null`。
+- 只有一个有效家庭：自动设置 `selected_family`（包含 `id`、`name`、`status`、`role`、`joined_at`、`created_at`）。
+- 多个有效家庭：`selected_family=null`，由客户端通过 `family_id` 选择。
+- 传入合法 `family_id`：先校验 UUID、当前用户 active、成员关系 active、家庭 active 和 `family:read` 权限；`families` 仍返回全部有效家庭，`selected_family` 返回目标家庭。
+- 传入非法 UUID、空值、数组或路径参数与查询参数冲突：400。
+- 当前用户不是成员、成员已 removed、家庭 archived、家庭不存在或合法 UUID 指向无权家庭：统一 HTTP 404 / `40400`，消息不区分资源是否存在，不返回家庭名称或成员信息。
+
+### 家庭权限
+
+| 权限 | owner | parent | viewer |
+| --- | --- | --- | --- |
+| `family:read` | ✅ | ✅ | ✅ |
+| `family:manage_content` | ✅ | ✅ | ❌ |
+| `family:manage_members` | ✅ | ❌ | ❌ |
+| `family:manage_settings` | ✅ | ❌ | ❌ |
+
+本阶段实际开放创建和读取家庭；成员邀请/移除、角色修改、家庭设置、归档恢复 API 均未实现。viewer 当前为只读角色。
+
+### 家庭错误摘要
+
+| 场景 | HTTP | code |
+| --- | --- | --- |
+| 未登录/Token 无效 | 401 | 40100 |
+| `name` 缺失/空/超长；`family_id` 非法或冲突 | 400 | 40000 |
+| 非成员/不存在/removed/archived 家庭 | 404 | 40400 |
+| 已是成员但角色无所需权限 | 403 | 40300 |
+
 ## 初步端点清单
 
 | 模块 | 方法与路径 |
@@ -157,7 +252,7 @@ Token 失败统一使用 `40100` 和通用消息，避免泄露用户、Session 
 | 登录（已实现） | POST `/auth/wechat-login` |
 | 刷新（已实现） | POST `/auth/refresh` |
 | 登出（已实现） | POST `/auth/logout` |
-| 家庭 | GET/POST `/families`；GET `/families/current` |
+| 家庭（已实现） | POST `/families`；GET `/families/current` |
 | 孩子 | GET/POST/PATCH `/children` |
 | 设备配对 | POST `/devices/pairing`；POST `/devices/pairing/confirm` |
 | 设备管理 | GET `/devices`；POST `/devices/:id/commands` |

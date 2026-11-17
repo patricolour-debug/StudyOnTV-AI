@@ -7,6 +7,7 @@ import { ResponseInterceptor } from './common/http/response.interceptor.js';
 import { LoggingModule } from './common/logging/logging.module.js';
 import { AppValidationPipe } from './common/validation/app-validation.pipe.js';
 import { AuthModule } from './modules/auth/auth.module.js';
+import { FamiliesModule } from './modules/families/families.module.js';
 
 /**
  * Root module of the StudyOnTV AI backend.
@@ -21,6 +22,7 @@ import { AuthModule } from './modules/auth/auth.module.js';
     LoggingModule,
     DatabaseModule,
     AuthModule,
+    FamiliesModule,
   ],
   providers: [
     AppValidationPipe,

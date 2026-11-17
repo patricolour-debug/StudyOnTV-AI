@@ -194,7 +194,7 @@ backend/src/
 |---|---|
 | auth | 微信登录、会话签发、刷新、登出 |
 | users | 用户基本资料与账号状态 |
-| families | 家庭创建、成员关系、家庭上下文 |
+| families | 家庭创建、成员关系、家庭上下文（FAM-01 已实现创建/查询/授权基础，成员管理未实现） |
 | children | 学生档案与监护关系 |
 | devices | 设备注册、状态、心跳、解绑、凭证轮换 |
 | device-pairing | 一次性配对码创建、确认、消费 |
@@ -331,6 +331,78 @@ sequenceDiagram
 
 - 只记录 request_id、Provider 成功/失败类别、用户新建/复用状态、内部 user_id；不记录 code、OpenID、UnionID、session_key、完整微信 URL、上游响应、身份密文/摘要、Access/Refresh Token 或密钥。
 - 本阶段未做真实微信 AppID/AppSecret 联调；Mock Provider 测试不等同于真实微信联调。
+
+### 4.6 家庭访问授权与当前家庭选择（FAM-01 已实现）
+
+**模块组成**
+
+- `FamiliesController`：`POST /families`、`GET /families/current`。
+- `FamiliesService`：家庭创建事务、当前家庭列表/选择编排。
+- `FamilyAccessService`：唯一家庭访问授权服务；所有查询显式包含 `userId + familyId`。
+- `FamilyAccessGuard`：从 `request.auth.userId` 获取身份，解析路径/查询 family_id，执行权限 metadata。
+- `family-permissions.ts`：集中权限矩阵，禁止 Controller 散落角色判断。
+- `@RequireFamilyPermission()` / `@FamilyAccessOptional()`：路由权限与可选目标声明。
+
+**创建流程**
+
+```text
+ParentAuthGuard
+  → POST /families {name}
+  → FamiliesService.createFamily(request.auth.userId, name)
+  → Prisma $transaction
+       users 查询（active）
+       families 插入（created_by_user_id = authenticated userId）
+       family_members 插入（role=owner, status=active）
+  → 201 {id,name,status:active,role:owner,created_at}
+```
+
+客户端提交的 `user_id`、`created_by_user_id`、`role`、`status`、`family_id` 均不是 DTO 字段；全局 whitelist/forbidNonWhitelisted 会拒绝，创建者只来自认证上下文。事务任一步失败整体回滚。
+
+**访问校验流程**
+
+```text
+ParentAuthGuard（JWT + session + user active）
+  → FamilyAccessGuard
+       request.auth.userId
+       解析 :familyId / query family_id（冲突/非法 UUID → 400）
+       FamilyAccessService.getActiveFamilyContext(userId, familyId)
+         user active
+         family_members.status=active
+         families.status=active
+         显式 userId + familyId
+       根据 @RequireFamilyPermission metadata 检查集中权限矩阵
+       成功：request.familyContext = 校验后的上下文
+  → Controller/Service 只使用已授权上下文与 request.auth
+```
+
+`GET /families/current` 不传 family_id 时使用 `@FamilyAccessOptional()`：它只允许省略目标家庭，不绕过权限声明检查；Guard 仍要求 `@RequireFamilyPermission('family:read')`，Service 仍只查询当前 userId 的 active 成员关系。传 family_id 时执行完整授权。
+
+**权限矩阵**
+
+| 权限 | owner | parent | viewer |
+| --- | --- | --- | --- |
+| `family:read` | ✅ | ✅ | ✅ |
+| `family:manage_content` | ✅ | ✅ | ❌ |
+| `family:manage_members` | ✅ | ❌ | ❌ |
+| `family:manage_settings` | ✅ | ❌ | ❌ |
+
+未知角色/权限一律拒绝。当前只开放 family:read 对应 API；其他权限为后续 Issue 预留。
+
+**当前家庭选择**
+
+- 不持久化 `current_family_id`；选择仅对本次请求生效。
+- 不传 family_id：返回全部 active 家庭；0 个为空数组/null，1 个自动 selected，多个 selected=null。
+- 传 family_id：返回全部 active 家庭，同时 selected_family 为目标家庭完整上下文。
+- 后续每个业务请求必须重新执行 userId + familyId + active membership + active family + permission 校验，不能复用上一次选择作为授权凭证。
+
+**错误语义与隔离**
+
+- 未登录/Token 无效：401。
+- 参数非法、family_id 冲突、非法 UUID：400。
+- 非成员、家庭不存在、成员 removed、家庭 archived：统一 404，消息一致，不返回家庭名称或成员信息。
+- 已是 active 成员但角色无权限：403。
+- 禁止仅凭 familyId 查询家庭；禁止客户端指定 userId/role；禁止返回全量家庭。
+- 本任务建立家庭访问基础，不声称完成 Issue #10 的全量安全基线；后续需对全部家庭业务做系统性越权测试。
 
 ---
 
