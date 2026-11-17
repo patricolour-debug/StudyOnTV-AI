@@ -24,6 +24,15 @@ const validWechatConfig = {
   WECHAT_ID_HASH_PEPPER: TEST_WECHAT_ID_HASH_PEPPER,
 };
 
+function validationMessage(input: Record<string, unknown>): string {
+  try {
+    validateEnvironment(input);
+    return '';
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
 describe('validateEnvironment', () => {
   it('applies defaults for optional values', () => {
     const config = validateEnvironment({ NODE_ENV: 'test' });
@@ -419,6 +428,69 @@ describe('WeChat configuration', () => {
         WECHAT_ID_HASH_PEPPER: TEST_WECHAT_ID_HASH_PEPPER,
       }),
     ).toThrow(/different from JWT_ACCESS_SECRET/);
+  });
+
+  it('rejects a Base64URL encryption key reused as JWT_ACCESS_SECRET', () => {
+    const message = validationMessage({
+      NODE_ENV: 'test',
+      JWT_ACCESS_SECRET: TEST_WECHAT_ENCRYPTION_KEY,
+      WECHAT_ID_ENCRYPTION_KEY: TEST_WECHAT_ENCRYPTION_KEY,
+      WECHAT_ID_ENCRYPTION_KEY_ID: TEST_WECHAT_ENCRYPTION_KEY_ID,
+      WECHAT_ID_HASH_PEPPER: TEST_WECHAT_ID_HASH_PEPPER,
+    });
+
+    expect(message).toMatch(/WECHAT_ID_ENCRYPTION_KEY.*JWT_ACCESS_SECRET/);
+    expect(message).not.toContain(TEST_WECHAT_ENCRYPTION_KEY);
+  });
+
+  it('rejects a Base64URL HMAC pepper reused as JWT_ACCESS_SECRET', () => {
+    const message = validationMessage({
+      NODE_ENV: 'test',
+      JWT_ACCESS_SECRET: TEST_WECHAT_ID_HASH_PEPPER,
+      WECHAT_ID_ENCRYPTION_KEY: TEST_WECHAT_ENCRYPTION_KEY,
+      WECHAT_ID_ENCRYPTION_KEY_ID: TEST_WECHAT_ENCRYPTION_KEY_ID,
+      WECHAT_ID_HASH_PEPPER: TEST_WECHAT_ID_HASH_PEPPER,
+    });
+
+    expect(message).toMatch(/WECHAT_ID_HASH_PEPPER.*JWT_ACCESS_SECRET/);
+    expect(message).not.toContain(TEST_WECHAT_ID_HASH_PEPPER);
+  });
+
+  it('rejects a Base64URL encryption key reused as REFRESH_TOKEN_PEPPER', () => {
+    const message = validationMessage({
+      NODE_ENV: 'test',
+      REFRESH_TOKEN_PEPPER: TEST_WECHAT_ENCRYPTION_KEY,
+      WECHAT_ID_ENCRYPTION_KEY: TEST_WECHAT_ENCRYPTION_KEY,
+      WECHAT_ID_ENCRYPTION_KEY_ID: TEST_WECHAT_ENCRYPTION_KEY_ID,
+      WECHAT_ID_HASH_PEPPER: TEST_WECHAT_ID_HASH_PEPPER,
+    });
+
+    expect(message).toMatch(/WECHAT_ID_ENCRYPTION_KEY.*REFRESH_TOKEN_PEPPER/);
+    expect(message).not.toContain(TEST_WECHAT_ENCRYPTION_KEY);
+  });
+
+  it('rejects a Base64URL HMAC pepper reused as REFRESH_TOKEN_PEPPER', () => {
+    const message = validationMessage({
+      NODE_ENV: 'test',
+      REFRESH_TOKEN_PEPPER: TEST_WECHAT_ID_HASH_PEPPER,
+      WECHAT_ID_ENCRYPTION_KEY: TEST_WECHAT_ENCRYPTION_KEY,
+      WECHAT_ID_ENCRYPTION_KEY_ID: TEST_WECHAT_ENCRYPTION_KEY_ID,
+      WECHAT_ID_HASH_PEPPER: TEST_WECHAT_ID_HASH_PEPPER,
+    });
+
+    expect(message).toMatch(/WECHAT_ID_HASH_PEPPER.*REFRESH_TOKEN_PEPPER/);
+    expect(message).not.toContain(TEST_WECHAT_ID_HASH_PEPPER);
+  });
+
+  it('accepts independent WeChat and auth key material', () => {
+    expect(() =>
+      validateEnvironment({
+        NODE_ENV: 'test',
+        JWT_ACCESS_SECRET: 'a'.repeat(32),
+        REFRESH_TOKEN_PEPPER: 'b'.repeat(32),
+        ...validWechatConfig,
+      }),
+    ).not.toThrow();
   });
 
   it('rejects whitespace in AppID/AppSecret', () => {

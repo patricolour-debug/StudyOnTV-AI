@@ -243,6 +243,21 @@ function decodeWechatIdentityKey(value: string, variable: string): Buffer {
   return decoded;
 }
 
+const BASE64URL_32_BYTE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+/**
+ * Auth secrets are normally raw UTF-8 strings, but an operator may also supply
+ * a 32-byte Base64URL string. Check both representations so reusing the same
+ * key material cannot bypass separation checks.
+ */
+function decodeBase64Url32ByteKey(value: string): Buffer | undefined {
+  if (!BASE64URL_32_BYTE_PATTERN.test(value)) {
+    return undefined;
+  }
+  const decoded = Buffer.from(value, 'base64url');
+  return decoded.length === 32 ? decoded : undefined;
+}
+
 function validateWechatIdentityKeys(instance: EnvironmentVariables): void {
   if (
     instance.WECHAT_ID_ENCRYPTION_KEY &&
@@ -287,7 +302,15 @@ function validateWechatIdentityKeys(instance: EnvironmentVariables): void {
       ['JWT_ACCESS_SECRET', instance.JWT_ACCESS_SECRET],
       ['REFRESH_TOKEN_PEPPER', instance.REFRESH_TOKEN_PEPPER],
     ] as const) {
-      if (secret && key.equals(Buffer.from(secret, 'utf8'))) {
+      if (!secret) {
+        continue;
+      }
+
+      const decodedSecret = decodeBase64Url32ByteKey(secret);
+      if (
+        key.equals(Buffer.from(secret, 'utf8')) ||
+        (decodedSecret !== undefined && key.equals(decodedSecret))
+      ) {
         throw new EnvironmentValidationError(
           'Invalid environment configuration:\n' +
             `  - ${name}: ${name} must be different from ${secretName}`,
