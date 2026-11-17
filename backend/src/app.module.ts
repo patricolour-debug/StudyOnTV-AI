@@ -8,6 +8,7 @@ import { LoggingModule } from './common/logging/logging.module.js';
 import { AppValidationPipe } from './common/validation/app-validation.pipe.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { FamiliesModule } from './modules/families/families.module.js';
+import { ChildrenModule } from './modules/children/children.module.js';
 
 /**
  * Root module of the StudyOnTV AI backend.
@@ -23,6 +24,7 @@ import { FamiliesModule } from './modules/families/families.module.js';
     DatabaseModule,
     AuthModule,
     FamiliesModule,
+    ChildrenModule,
   ],
   providers: [
     AppValidationPipe,

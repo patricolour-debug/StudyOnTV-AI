@@ -13,8 +13,8 @@ const prismaCli = createRequire(import.meta.url).resolve(
 );
 
 /**
- * Proves that all migrations (baseline + DB-01 + AUTH-02) can be applied to a
- * brand-new, empty database, and that applying the auth migration on a
+ * Proves that all migrations (baseline + DB-01 + AUTH-02 + CHILD-01) can be
+ * applied to a brand-new, empty database, and that applying the auth migration on a
  * database that already contains identity/family data preserves that data.
  */
 describe('Fresh database migration', () => {
@@ -69,7 +69,7 @@ describe('Fresh database migration', () => {
         const migrations = await temporary.query<{ count: string }>(
           'SELECT count(*)::text AS count FROM _prisma_migrations WHERE finished_at IS NOT NULL',
         );
-        expect(migrations.rows[0]?.count).toBe('3');
+        expect(migrations.rows[0]?.count).toBe('4');
       } finally {
         await temporary.end();
       }

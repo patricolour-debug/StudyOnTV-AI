@@ -351,3 +351,47 @@
 - **只在 Controller 检查角色**：Service 被其他入口调用时会失去授权保障。
 - **非成员返回 403 以区分存在性**：会泄露家庭是否存在，统一使用 404。
 - **创建家庭后再异步补 owner**：会产生孤立家庭，必须同事务。
+
+## ADR-012：儿童档案字段最小化、软停用与家庭请求级授权
+
+- 状态：已决定（CHILD-01）
+- 决策：`children` 仅保存昵称、年级、状态和系统时间；孩子档案采用 `active/inactive` 软停用；所有孩子接口通过查询参数 `family_id` 进入现有 FamilyAccessGuard/Service 授权，并在每条 Child 查询中同时限定 `child.id + family_id`。
+
+### 字段最小化
+
+- 只收集：`nickname`、`grade`、`status`、`created_at`、`updated_at`。
+- 明确不收集：生日、性别、身份证号、学校名称/地址、家庭住址及其他非必要儿童敏感信息。
+- 同家庭允许相同昵称，不建立昵称唯一约束。
+- 年级使用稳定枚举值，避免自由文本导致的规范化与统计问题。
+
+### 软停用
+
+- `child_status` 仅 `active` / `inactive`；创建固定 active。
+- 停用通过 `PATCH status=inactive`，记录保留；允许恢复 active。
+- 不提供 DELETE 接口，不进行物理删除；历史任务、答题、报告可以继续关联该档案（后续表实现时使用 RESTRICT）。
+- 列表默认只返回 active；`include_inactive=true` 才返回停用档案；详情允许读取 inactive。
+
+### 家庭归属与 IDOR 防护
+
+- 所有孩子路由必须使用 ParentAuthGuard + FamilyAccessGuard。
+- `family_id` 必须来自查询参数，body 不接受 family_id/userId/role；授权只由 Guard 和服务层完成。
+- 创建/更新需要 `family:manage_content`；读取需要 `family:read`；viewer 只读。
+- Controller 不根据客户端 role 判断权限；`request.familyContext` 只由 Guard 写入。
+- 列表/详情/更新的数据库查询都必须显式包含 `familyId`；详情/更新同时包含 `child.id` 与 `family_id`。
+- 不存在、其他家庭孩子、家庭不匹配统一 404，不泄露孩子是否存在或字段。
+- 同一用户属于家庭 A/B 时，传 A 的 family_id 和 B 的 child_id 仍必须 404，且不得修改 B 的数据。
+
+### 数据库与迁移
+
+- 新增 `children` 表、`child_grade` / `child_status` 枚举、`(family_id, status)` 索引。
+- 外键 `family_id → families(id)` 使用 `ON DELETE RESTRICT ON UPDATE CASCADE`，禁止级联删除孩子。
+- 主键使用项目既定 UUIDv7；历史 migration 不修改。
+- 儿童档案不建立不必要的唯一约束。
+
+### 放弃方案
+
+- **物理删除孩子**：会破坏历史任务/答题/报告关联，采用软停用。
+- **把 family_id 放进 body 或使用 current_family_id**：违反 FAM-01 请求级选择策略，且扩大信任边界。
+- **只按 childId 查询**：无法防止跨家庭 IDOR。
+- **允许 viewer 创建/更新**：违反 owner/parent/manage_content 角色基线。
+- **收集更多儿童资料**：违反最小化原则。

@@ -195,7 +195,7 @@ backend/src/
 | auth | 微信登录、会话签发、刷新、登出 |
 | users | 用户基本资料与账号状态 |
 | families | 家庭创建、成员关系、家庭上下文（FAM-01 已实现创建/查询/授权基础，成员管理未实现） |
-| children | 学生档案与监护关系 |
+| children | 家庭内孩子档案 CRUD、年级与软停用（CHILD-01 已实现；监护关系由家庭成员授权） |
 | devices | 设备注册、状态、心跳、解绑、凭证轮换 |
 | device-pairing | 一次性配对码创建、确认、消费 |
 | questions/question-banks | 题目与题库的生命周期 |
@@ -403,6 +403,35 @@ ParentAuthGuard（JWT + session + user active）
 - 已是 active 成员但角色无权限：403。
 - 禁止仅凭 familyId 查询家庭；禁止客户端指定 userId/role；禁止返回全量家庭。
 - 本任务建立家庭访问基础，不声称完成 Issue #10 的全量安全基线；后续需对全部家庭业务做系统性越权测试。
+
+### 4.7 家庭内孩子档案（CHILD-01 已实现）
+
+**数据模型**
+
+- `children`：`id`、`family_id`、`nickname`（varchar 50）、`grade`、`status`、`created_at`、`updated_at`。
+- `child_grade` 稳定枚举覆盖学前、小学 1–6、初中 1–3、高中 1–3、other。
+- `child_status` 为 `active` / `inactive`；inactive 保留历史关联，不物理删除。
+- 外键 `children.family_id → families.id ON DELETE RESTRICT`；索引 `(family_id, status)`。
+- 不收集生日、性别、身份证号、学校、地址等非必要敏感信息。
+
+**请求与授权流程**
+
+```text
+ParentAuthGuard
+  → children 路由声明 @RequireFamilyPermission('family:read' | 'family:manage_content')
+  → FamilyAccessGuard 解析 query family_id
+  → FamilyAccessService 校验 user + family + active membership + role
+  → request.familyContext.family.id
+  → ChildrenController
+  → ChildrenService（所有 child 查询显式包含 familyId）
+```
+
+- 创建/更新：`family:manage_content`；列表/详情：`family:read`。
+- viewer 只读；parent/owner 可创建/更新。
+- `family_id` 只从查询参数进入 Guard，不来自 body；body 的未知/伪造字段由全局 ValidationPipe 拒绝。
+- 列表默认 active，`include_inactive=true` 可查看停用；详情允许 inactive。
+- 详情和更新的数据库条件同时包含 `child.id` + `child.familyId`；跨家庭统一 404。
+- 无 DELETE 接口；停用通过 `PATCH status=inactive`。
 
 ---
 
@@ -695,7 +724,7 @@ erDiagram
 | wrong_questions | id, family_id, child_id, question_id, latest_answer_id | 错题索引 |
 | audit_logs | id, family_id, actor_type, actor_id, action, target_type, target_id | 审计日志 |
 
-> DB-01 已实现 `users`、`families`、`family_members`；AUTH-01 在现有 `users` 字段上实现微信登录（无新表）；AUTH-02 已实现 `auth_sessions`、`refresh_tokens`、`auth_security_events`；其余表仍为规划，由后续 Issue 创建。
+> DB-01 已实现 `users`、`families`、`family_members`；AUTH-01/02 已实现登录与会话；FAM-01 已实现家庭访问授权；CHILD-01 已实现 `children`；其余业务表仍为规划，由后续 Issue 创建。
 
 ### 8.3 数据库设计约束
 

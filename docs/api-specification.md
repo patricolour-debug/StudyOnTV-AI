@@ -245,6 +245,116 @@ Token 失败统一使用 `40100` 和通用消息，避免泄露用户、Session 
 | 非成员/不存在/removed/archived 家庭 | 404 | 40400 |
 | 已是成员但角色无所需权限 | 403 | 40300 |
 
+## 孩子档案接口（CHILD-01 已实现）
+
+所有接口要求家长 Access Token，并且 `family_id` 通过查询参数传入：
+
+```http
+Authorization: Bearer <access_token>
+?family_id=<uuid>
+```
+
+`family_id` 只是本次请求的家庭选择，不是授权凭证；`ParentAuthGuard` + `FamilyAccessGuard` 会验证当前用户对该家庭的 active 成员关系和所需权限。请求体中不接受 `family_id`、`user_id`、`role` 等身份字段。
+
+### POST `/api/v1/children?family_id=<uuid>`
+
+权限：`family:manage_content`。
+
+```json
+{ "nickname": "小明", "grade": "primary_3" }
+```
+
+- `nickname` 去首尾空白后 1–50 字符；同家庭允许重名。
+- `grade` 必须是稳定年级枚举之一。
+- 创建时 `status` 固定为 `active`；客户端不能指定 status、id、familyId、createdAt、updatedAt。
+- 创建者身份和家庭归属分别来自 `request.auth.userId` 与 Guard 已验证的 `request.familyContext`。
+
+成功 HTTP 201：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "id": "child-uuid",
+    "nickname": "小明",
+    "grade": "primary_3",
+    "status": "active",
+    "created_at": "2026-11-17T12:00:00.000Z",
+    "updated_at": "2026-11-17T12:00:00.000Z"
+  },
+  "request_id": "req_xxx"
+}
+```
+
+### GET `/api/v1/children?family_id=<uuid>`
+
+权限：`family:read`。
+
+可选 `include_inactive=true` 查看停用档案；默认只返回 `active`。
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "children": [
+      {
+        "id": "child-uuid",
+        "nickname": "小明",
+        "grade": "primary_3",
+        "status": "active",
+        "created_at": "2026-11-17T12:00:00.000Z",
+        "updated_at": "2026-11-17T12:00:00.000Z"
+      }
+    ]
+  },
+  "request_id": "req_xxx"
+}
+```
+
+### GET `/api/v1/children/:id?family_id=<uuid>`
+
+权限：`family:read`。
+
+- 数据库查询必须同时限定 `child.id` 与 `child.familyId`。
+- 默认可以读取 inactive 档案。
+- 不存在、其他家庭孩子、家庭不匹配统一返回 404 / `40400`，不泄露孩子是否存在、昵称或年级。
+- 成功返回单个孩子对象（结构同上）。
+
+### PATCH `/api/v1/children/:id?family_id=<uuid>`
+
+权限：`family:manage_content`。
+
+```json
+{ "nickname": "小明同学", "grade": "primary_4", "status": "inactive" }
+```
+
+- 至少提交 `nickname`、`grade`、`status` 之一。
+- 可修改昵称、年级和状态；status 可设为 `inactive`，也可恢复为 `active`。
+- 不允许修改 id、familyId、createdAt；请求体中的受保护字段会被 whitelist/forbidNonWhitelisted 拒绝。
+- 更新 WHERE 同时限定 `child.id` 与 `familyId`；不存在/跨家庭统一 404。
+- 本任务不提供 DELETE 接口。
+
+### 孩子接口权限与错误
+
+| 操作 | 权限 |
+| --- | --- |
+| 创建 | `family:manage_content` |
+| 列表 | `family:read` |
+| 详情 | `family:read` |
+| 更新 | `family:manage_content` |
+
+| 场景 | HTTP | code |
+| --- | --- | --- |
+| 未登录/Token 无效 | 401 | 40100 |
+| family_id 缺失/格式错误、昵称非法、年级/状态非法、空更新、child id 格式错误 | 400 | 40000 |
+| 家庭不存在/非成员、孩子不存在/跨家庭 | 404 | 40400 |
+| viewer 创建/更新 | 403 | 40300 |
+| 服务端异常 | 500 | 50000 |
+
+停用孩子仅表示档案 `status=inactive`，数据库记录保留，供历史业务关联；不进行物理删除。
+
 ## 初步端点清单
 
 | 模块 | 方法与路径 |
@@ -253,7 +363,7 @@ Token 失败统一使用 `40100` 和通用消息，避免泄露用户、Session 
 | 刷新（已实现） | POST `/auth/refresh` |
 | 登出（已实现） | POST `/auth/logout` |
 | 家庭（已实现） | POST `/families`；GET `/families/current` |
-| 孩子 | GET/POST/PATCH `/children` |
+| 孩子（已实现） | POST `/children`；GET `/children`；GET/PATCH `/children/:id` |
 | 设备配对 | POST `/devices/pairing`；POST `/devices/pairing/confirm` |
 | 设备管理 | GET `/devices`；POST `/devices/:id/commands` |
 | AI 出题 | POST `/ai/generate-questions`；GET `/ai/jobs/:id` |
