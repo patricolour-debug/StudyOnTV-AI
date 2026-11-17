@@ -245,6 +245,39 @@ backend/src/
 
 MVP 不要求学生独立注册账号。学生由家长创建档案，设备启动任务时选择或由任务绑定 child_id。客户端只获得完成当前任务所需的最小资料。
 
+### 4.4 家长会话与 Token 轮换（AUTH-02 已实现）
+
+微信 `code` 换取 OpenID 的登录流程仍由 Issue #6 实现；AUTH-02 已提供登录后统一使用的会话签发基础设施。微信登录只能调用 `AuthSessionService.createParentSession(userId, requestContext)`，不得自行签发 JWT 或生成 Refresh Token。
+
+**Access Token**
+
+- 短期 JWT，HS256，默认 600 秒（`AUTH_ACCESS_TOKEN_TTL_SECONDS`）。
+- Claims：`sub`（`users.id`）、`sid`（`auth_sessions.id`）、`typ=parent_access`、`iss`、`aud`、`iat`、`exp`、`jti`。
+- 验证必须固定算法、issuer、audience、过期时间和 `typ`；不得接受算法降级。
+- Guard 每次请求除验证 JWT 外，还查询 Session 与 User：Session 必须 active 且未过期、属于该用户，用户必须 active。因此登出或重放撤销后，未过期的 Access Token 也会被拒绝。
+- 认证上下文 `{ userId, sessionId, tokenId, tokenType }` 只从验证后的 Claim 与数据库状态构建，不直接信任客户端输入。
+
+**Refresh Token**
+
+- 使用 CSPRNG 生成至少 32 字节随机值，Base64URL 编码；它不是 JWT。
+- 数据库仅保存 HMAC-SHA256 摘要（`refresh_tokens.token_hash`），HMAC 使用独立的 `REFRESH_TOKEN_PEPPER`，与 JWT Secret 分离。
+- 刷新使用数据库事务与条件 UPDATE 原子消费旧 Token（`active → rotated`）；并发刷新同一 Token 只允许一个成功。
+- 已轮换 Token 再次使用触发重放检测：撤销会话、撤销该会话剩余 active Refresh Token，写入 `refresh_token_replay_detected` 安全事件，并返回统一 401。
+- 登出通过 Refresh Token 定位会话，撤销 Session 与全部 active Refresh Token，写入 `session_revoked` 安全事件；Access Token 因 Session 检查立即失效。
+- 会话有固定绝对过期时间（`auth_sessions.expires_at`），刷新只更新 `last_refreshed_at`，不延长会话；新 Refresh Token 的过期时间不超过会话过期时间。
+
+**审计与失败关闭**
+
+- 安全事件写入 `auth_security_events`；审计写失败不会回滚已提交的会话/Token 撤销，但会以受控 500 失败关闭并记录服务端错误，不谎报审计成功。
+- 日志只记录 request_id、session_id、受控原因/事件类型，不记录 Access Token、Refresh Token、摘要、Secret 或 Pepper。
+
+**存储与配置**
+
+- 新增 `auth_sessions`、`refresh_tokens`、`auth_security_events`，外键全部 `RESTRICT`，历史安全记录不物理删除。
+- `JWT_ACCESS_SECRET`、`REFRESH_TOKEN_PEPPER` 必须独立且至少 32 字节；staging/production 缺失时启动失败，development/test 缺失时认证操作失败关闭。
+- 家长 Access Token 与未来设备凭证完全分离，设备不得复用 `parent_access` 类型或家长 JWT Secret。
+- 本阶段未接入 Redis 限流；后续应针对 `refresh` / `logout` 增加限流与异常检测。
+
 ---
 
 ## 5. 设备注册与扫码配对协议
@@ -491,6 +524,9 @@ erDiagram
   USERS ||--o{ FAMILIES : creates
   USERS ||--o{ FAMILY_MEMBERS : joins
   FAMILIES ||--o{ FAMILY_MEMBERS : has
+  USERS ||--o{ AUTH_SESSIONS : owns
+  AUTH_SESSIONS ||--o{ REFRESH_TOKENS : issues
+  AUTH_SESSIONS ||--o{ AUTH_SECURITY_EVENTS : audits
   FAMILIES ||--o{ CHILDREN : owns
   FAMILIES ||--o{ DEVICES : owns
   FAMILIES ||--o{ QUESTION_BANKS : owns
@@ -516,6 +552,9 @@ erDiagram
 | users | id, wechat_openid_hash/identifier, status | 内部用户 |
 | families | id, name, created_by_user_id, status | 家庭（owner 由 family_members 表示） |
 | family_members | family_id, user_id, role, status | 家庭成员与角色 |
+| auth_sessions | id, user_id, status, expires_at, revoked_at | 家长认证会话 |
+| refresh_tokens | id, session_id, token_hash, status, replaced_by_token_id | Refresh Token 摘要与轮换链 |
+| auth_security_events | id, user_id, session_id, event_type, request_id | 认证安全审计 |
 | children | id, family_id, display_name, grade, status | 学生档案 |
 | devices | id, family_id, device_type, public_key, status, last_seen_at | 绑定设备 |
 | device_pairings | id, device_id, code_hash, status, expires_at, confirmed_by | 一次性配对流程 |
@@ -530,7 +569,7 @@ erDiagram
 | wrong_questions | id, family_id, child_id, question_id, latest_answer_id | 错题索引 |
 | audit_logs | id, family_id, actor_type, actor_id, action, target_type, target_id | 审计日志 |
 
-> DB-01 已实现 `users`、`families`、`family_members`；其余表仍为规划，由后续 Issue 创建。
+> DB-01 已实现 `users`、`families`、`family_members`；AUTH-02 已实现 `auth_sessions`、`refresh_tokens`、`auth_security_events`；其余表仍为规划，由后续 Issue 创建。
 
 ### 8.3 数据库设计约束
 

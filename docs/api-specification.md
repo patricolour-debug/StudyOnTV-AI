@@ -46,13 +46,78 @@
 - 参数校验失败返回 `40000`，`details` 为 `[{ field, message }]` 字段级错误列表；其余错误的 `details` 可选。
 - request_id 由服务端生成或透传合法客户端值，并写入响应 Header 与响应体。
 
+## 家长认证接口（AUTH-02 已实现）
+
+受保护接口使用 `Authorization: Bearer <access_token>`。Access Token 为短期 JWT（HS256），包含 `sub`（内部用户 ID）、`sid`（会话 ID）、`typ=parent_access`、`iss`、`aud`、`iat`、`exp`、`jti`，默认有效期 600 秒（配置项 `AUTH_ACCESS_TOKEN_TTL_SECONDS`）。微信登录接口 `POST /auth/wechat-login` **尚未实现**，由 Issue #6 接入。
+
+### POST `/api/v1/auth/refresh`
+
+请求体：
+
+```json
+{ "refresh_token": "opaque-refresh-token" }
+```
+
+成功（HTTP 200，统一成功响应包裹）：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "access_token": "new-access-token",
+    "token_type": "Bearer",
+    "expires_in": 600,
+    "refresh_token": "new-opaque-refresh-token",
+    "session_expires_at": "2026-12-17T08:00:00.000Z"
+  },
+  "request_id": "req_xxx"
+}
+```
+
+- 每次成功刷新都会轮换 Refresh Token；旧 Token 立即失效并保留为 `rotated` 记录用于重放检测。
+- 同时使用同一个 Refresh Token 并发刷新时，最多一个请求成功；其他请求按无效凭证处理并撤销关联会话。
+- Refresh Token 只以 HMAC-SHA256 摘要存储，不保存原文；不得放入 URL、查询参数或日志。
+- `session_expires_at` 是会话绝对过期时间，刷新不会延长。
+
+### POST `/api/v1/auth/logout`
+
+请求体与 refresh 相同。不要求 Access Token（允许 Access Token 过期后登出），但 Refresh Token 必须是合法格式。
+
+成功（HTTP 200）：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": { "logged_out": true },
+  "request_id": "req_xxx"
+}
+```
+
+- 撤销对应 Session 及该 Session 下所有 active Refresh Token。
+- 已撤销 Session 的 Access Token 即使 JWT 未过期也不能通过 Guard。
+- 无效/已失效 Refresh Token 返回统一成功结果，不泄露 Session 或用户是否存在。
+
+### 认证错误
+
+| 场景 | HTTP | code |
+| --- | --- | --- |
+| 请求体参数缺失/格式错误 | 400 | 40000 |
+| Access Token 缺失、伪造、过期、issuer/audience/typ 错误 | 401 | 40100 |
+| Session 已撤销/过期、用户停用 | 401 | 40100 |
+| Refresh Token 无效、过期、已轮换重放 | 401 | 40100 |
+| 认证配置缺失或安全审计写入失败 | 500 | 50000 |
+
+Token 失败统一使用 `40100` 和通用消息，避免泄露用户、Session 或 Token 状态；更细的内部原因只写入受控安全日志。所有响应包含 `request_id`，并遵循统一错误结构。
+
 ## 初步端点清单
 
 | 模块 | 方法与路径 |
 |---|---|
-| 登录 | POST `/auth/wechat-login` |
-| 刷新 | POST `/auth/refresh` |
-| 登出 | POST `/auth/logout` |
+| 登录（未实现，Issue #6） | POST `/auth/wechat-login` |
+| 刷新（已实现） | POST `/auth/refresh` |
+| 登出（已实现） | POST `/auth/logout` |
 | 家庭 | GET/POST `/families`；GET `/families/current` |
 | 孩子 | GET/POST/PATCH `/children` |
 | 设备配对 | POST `/devices/pairing`；POST `/devices/pairing/confirm` |

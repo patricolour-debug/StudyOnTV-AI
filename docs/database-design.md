@@ -1,20 +1,21 @@
 # 数据库设计
 
-> 状态：BE-03 已建立 PostgreSQL 与迁移基础设施；DB-01 已实现 `users`、`families`、`family_members` 三张核心表。其他业务表仍由后续 Issue 按领域逐步设计与落地。
+> 状态：BE-03 已建立 PostgreSQL 与迁移基础设施；DB-01 已实现 `users`、`families`、`family_members`；AUTH-02 已实现 `auth_sessions`、`refresh_tokens`、`auth_security_events`。微信登录和家庭业务接口仍由后续 Issue 实现。
 
 ## 技术选型
 
 - 数据库：PostgreSQL 17（本地开发使用 `postgres:17-alpine`）。
 - ORM / 迁移工具：Prisma 7.10.1（`prisma-client` 生成器 + `@prisma/adapter-pg` + `pg`）。
 - schema 与 migrations 统一由 Prisma 管理，不引入第二个 ORM，不使用 schema 自动同步替代正式迁移。
-- 决策记录见 `docs/decisions.md` ADR-007（ORM/迁移）与 ADR-008（身份与家庭模型）。
+- 决策记录见 `docs/decisions.md` ADR-007（ORM/迁移）、ADR-008（身份与家庭模型）与 ADR-009（认证 Token 与会话）。
 
 ## 当前 schema 状态
 
-- 已实现业务表：`users`、`families`、`family_members`。
+- 已实现表：`users`、`families`、`family_members`、`auth_sessions`、`refresh_tokens`、`auth_security_events`。
 - 迁移：
   - `20261111000000_init`：空 baseline，仅建立迁移链。
-  - `20261111073927_add_user_family_membership_models`：创建上述三张表、4 个枚举、索引与外键。
+  - `20261111073927_add_user_family_membership_models`：创建身份/家庭三张表、4 个枚举、索引与外键。
+  - `20261117083605_add_auth_sessions_refresh_tokens`：创建认证会话、Refresh Token 与安全事件三张表、2 个枚举、索引与外键。
 - 尚未创建：`children`、`devices`、`device_pairings`、`device_credentials`、`question_banks`、`questions`、`ai_generation_jobs`、`learning_tasks`、`task_questions`、`task_devices`、`answer_records`、`wrong_questions`、`audit_logs`。
 - 迁移历史通过 `npm run db:migrate:status` 查询。
 
@@ -63,6 +64,10 @@ erDiagram
   USERS ||--o{ FAMILIES : creates
   USERS ||--o{ FAMILY_MEMBERS : joins
   FAMILIES ||--o{ FAMILY_MEMBERS : has
+  USERS ||--o{ AUTH_SESSIONS : owns
+  AUTH_SESSIONS ||--o{ REFRESH_TOKENS : issues
+  AUTH_SESSIONS ||--o{ AUTH_SECURITY_EVENTS : audits
+  USERS ||--o{ AUTH_SECURITY_EVENTS : acts
 
   USERS {
     uuid id PK
@@ -91,6 +96,33 @@ erDiagram
     timestamptz joined_at
     timestamptz created_at
     timestamptz updated_at
+  }
+  AUTH_SESSIONS {
+    uuid id PK
+    uuid user_id FK
+    auth_session_status status
+    timestamptz expires_at
+    timestamptz revoked_at
+    timestamptz last_refreshed_at
+    timestamptz created_at
+  }
+  REFRESH_TOKENS {
+    uuid id PK
+    uuid session_id FK
+    varchar token_hash UK
+    refresh_token_status status
+    timestamptz expires_at
+    timestamptz used_at
+    uuid replaced_by_token_id FK
+  }
+  AUTH_SECURITY_EVENTS {
+    uuid id PK
+    uuid user_id FK
+    uuid session_id FK
+    varchar event_type
+    varchar request_id
+    jsonb metadata
+    timestamptz created_at
   }
 ```
 
@@ -135,6 +167,49 @@ erDiagram
 | `created_at` | `timestamptz(3)` | 否 | `CURRENT_TIMESTAMP` | 创建时间 |
 | `updated_at` | `timestamptz(3)` | 否 | 无（Prisma 更新） | 更新时间 |
 
+### auth_sessions
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `uuid` | 否 | 无（Prisma 生成 UUIDv7） | 会话主键 |
+| `user_id` | `uuid` | 否 | 无 | 外键 → `users.id` |
+| `status` | `auth_session_status` | 否 | `active` | `active` / `revoked` |
+| `created_at` | `timestamptz(3)` | 否 | `CURRENT_TIMESTAMP` | 创建时间 |
+| `expires_at` | `timestamptz(3)` | 否 | 无 | 会话绝对过期时间，刷新不会延长 |
+| `revoked_at` | `timestamptz(3)` | 是 | 无 | 撤销时间 |
+| `revoke_reason` | `varchar(50)` | 是 | 无 | 受控原因（如 `logout`、`refresh_token_replay`） |
+| `last_refreshed_at` | `timestamptz(3)` | 是 | 无 | 最近成功刷新时间 |
+| `created_request_id` | `varchar(128)` | 是 | 无 | 创建会话请求的追踪 ID |
+
+### refresh_tokens
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `uuid` | 否 | 无（Prisma 生成 UUIDv7） | Refresh Token 记录主键 |
+| `session_id` | `uuid` | 否 | 无 | 外键 → `auth_sessions.id` |
+| `token_hash` | `varchar(128)` | 否 | 无 | HMAC-SHA256 十六进制摘要，全局唯一；不存原文 |
+| `status` | `refresh_token_status` | 否 | `active` | `active` / `rotated` / `revoked` |
+| `created_at` | `timestamptz(3)` | 否 | `CURRENT_TIMESTAMP` | 创建时间 |
+| `expires_at` | `timestamptz(3)` | 否 | 无 | Token 过期时间（不超过 Session 绝对过期时间） |
+| `used_at` | `timestamptz(3)` | 是 | 无 | 首次成功消费时间 |
+| `revoked_at` | `timestamptz(3)` | 是 | 无 | 撤销时间 |
+| `replaced_by_token_id` | `uuid` | 是 | 无 | 自关联到轮换后的新 Token |
+| `created_request_id` | `varchar(128)` | 是 | 无 | 创建请求的追踪 ID |
+
+### auth_security_events
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `uuid` | 否 | 无（Prisma 生成 UUIDv7） | 安全事件主键 |
+| `user_id` | `uuid` | 是 | 无 | 外键 → `users.id` |
+| `session_id` | `uuid` | 是 | 无 | 外键 → `auth_sessions.id` |
+| `event_type` | `varchar(64)` | 否 | 无 | 受控事件类型 |
+| `request_id` | `varchar(128)` | 是 | 无 | 请求追踪 ID |
+| `metadata` | `jsonb` | 是 | 无 | 仅允许非敏感元数据 |
+| `created_at` | `timestamptz(3)` | 否 | `CURRENT_TIMESTAMP` | 事件时间 |
+
+安全事件类型：`refresh_token_replay_detected`、`session_revoked`、`refresh_token_revoked`（预留）。
+
 ## 枚举与状态语义
 
 | 枚举类型 | 值 | 含义 |
@@ -143,6 +218,8 @@ erDiagram
 | `family_status` | `active` / `archived` | 家庭正常 / 已归档（只读或不可用，数据保留） |
 | `family_member_role` | `owner` / `parent` / `viewer` | 家庭所有者 / 家长成员 / 只读成员（viewer 为 MVP 预留） |
 | `family_member_status` | `active` / `removed` | 成员关系有效 / 已移除（保留历史，不物理删除） |
+| `auth_session_status` | `active` / `revoked` | 会话有效 / 已撤销（包含主动登出与重放检测） |
+| `refresh_token_status` | `active` / `rotated` / `revoked` | 当前有效 / 已轮换消费 / 已撤销（轮换与撤销均保留记录） |
 
 角色语义：
 
@@ -164,6 +241,14 @@ erDiagram
 | `family_members` | 外键 | `family_id → families(id)`，`ON DELETE RESTRICT ON UPDATE CASCADE` |
 | `family_members` | 外键 | `user_id → users(id)`，`ON DELETE RESTRICT ON UPDATE CASCADE` |
 | `family_members` | 唯一 | `UNIQUE (family_id, user_id)` → `family_members_family_id_user_id_key` |
+| `auth_sessions` | 主键 | `PRIMARY KEY (id)` |
+| `auth_sessions` | 外键 | `user_id → users(id)`，`ON DELETE RESTRICT ON UPDATE CASCADE` |
+| `refresh_tokens` | 主键 | `PRIMARY KEY (id)` |
+| `refresh_tokens` | 外键 | `session_id → auth_sessions(id)`，`ON DELETE RESTRICT ON UPDATE CASCADE` |
+| `refresh_tokens` | 外键 | `replaced_by_token_id → refresh_tokens(id)`（自关联），`ON DELETE RESTRICT ON UPDATE CASCADE` |
+| `refresh_tokens` | 唯一 | `UNIQUE (token_hash)` → `refresh_tokens_token_hash_key` |
+| `auth_security_events` | 主键 | `PRIMARY KEY (id)` |
+| `auth_security_events` | 外键 | `user_id → users(id)`、`session_id → auth_sessions(id)`，均为 `RESTRICT` / `CASCADE` |
 
 所有外键均在 PostgreSQL 层建立并真实生效，不只依赖 Prisma Client 校验。
 
@@ -178,6 +263,16 @@ erDiagram
 | `family_members_family_id_user_id_key` | family_members | `(family_id, user_id)`（唯一） | 防止同一用户重复加入同一家庭 |
 | `family_members_family_id_status_idx` | family_members | `(family_id, status)` | 查询某家庭的有效成员 |
 | `family_members_user_id_status_idx` | family_members | `(user_id, status)` | 查询某用户的有效家庭 |
+| `auth_sessions_user_id_idx` | auth_sessions | `user_id` | 查询用户的会话并支撑外键 |
+| `auth_sessions_status_expires_at_idx` | auth_sessions | `(status, expires_at)` | 扫描/清理有效或过期会话 |
+| `refresh_tokens_token_hash_key` | refresh_tokens | `token_hash`（唯一） | 刷新时定位 Token；摘要全局唯一 |
+| `refresh_tokens_session_id_idx` | refresh_tokens | `session_id` | 查询会话的全部 Token |
+| `refresh_tokens_session_id_status_idx` | refresh_tokens | `(session_id, status)` | 撤销会话下所有 active Token |
+| `refresh_tokens_expires_at_idx` | refresh_tokens | `expires_at` | 过期 Token 清理与运维查询 |
+| `auth_security_events_session_id_idx` | auth_security_events | `session_id` | 按会话审计 |
+| `auth_security_events_user_id_idx` | auth_security_events | `user_id` | 按用户审计 |
+| `auth_security_events_event_type_created_at_idx` | auth_security_events | `(event_type, created_at)` | 按事件类型和时间审计 |
+| `auth_security_events_created_at_idx` | auth_security_events | `created_at` | 时间范围审计 |
 
 ## 删除策略
 
@@ -187,6 +282,20 @@ erDiagram
 4. 删除仍有成员的家庭会被数据库拒绝；必须先按产品与合规策略处理成员关系。
 5. 物理删除用户前必须处理其创建的家庭和成员关系；产品层默认不提供物理删除，改用停用与数据保留/匿名化流程。
 6. 后续引用 `families.id` 的业务表（孩子、设备、题库、任务等）同样必须使用 `RESTRICT`/`NO ACTION`，禁止对家庭数据做级联物理删除。
+7. **认证记录不物理删除**：`auth_sessions`、`refresh_tokens`、`auth_security_events` 通过状态和保留策略处理；外键全部 `RESTRICT`，避免误删用户或会话时丢失安全审计证据。
+8. 会话撤销时更新 `status = revoked` 并将该会话下所有 `active` Refresh Token 标记为 `revoked`；登出和重放检测均不删除历史记录。
+
+## 认证会话生命周期
+
+1. 登录（后续 Issue #6 调用 `AuthSessionService.createParentSession`）在**同一事务**中创建 `auth_sessions` 与首个 `refresh_tokens`，Refresh Token 原文只返回给调用方一次。
+2. 会话使用固定绝对过期时间 `auth_sessions.expires_at`；每次刷新只更新 `last_refreshed_at`，**不会延长** `expires_at`。
+3. 每个新 Refresh Token 的 `expires_at` 取「当前时间 + Refresh TTL」与「Session 绝对过期时间」的较小值。
+4. 刷新时通过条件 UPDATE 原子消费旧 Token（`active → rotated`），创建新 Token 并写入 `replaced_by_token_id`。
+5. 已轮换 Token 再次使用视为重放：撤销关联 Session、撤销该 Session 下所有 active Refresh Token、写入 `refresh_token_replay_detected` 审计事件。
+6. 登出：通过 Refresh Token 定位 Session，撤销 Session、撤销全部 active Refresh Token，并写入 `session_revoked` 审计事件。
+7. Access Token 仅短期有效；Guard 每次请求都校验 JWT，并查询 Session 与 User 状态，因此 Session 撤销后未过期的 Access Token 仍会被拒绝。
+8. 审计写入在安全撤销事务提交之后执行；审计失败不会回滚已完成的撤销，但会以受控 500 失败关闭并记录服务端错误，不谎报成功。
+9. 未来应针对 `refresh` / `logout` 增加限流（如 IP + Token 维度），本阶段未接入 Redis。
 
 ## 微信身份标识存储与查询策略
 
@@ -212,6 +321,7 @@ erDiagram
 | 范围 | 表 | 状态 |
 | --- | --- | --- |
 | 身份与家庭核心 | `users`、`families`、`family_members` | ✅ DB-01 已实现 |
+| 家长认证会话 | `auth_sessions`、`refresh_tokens`、`auth_security_events` | ✅ AUTH-02 已实现 |
 | 孩子档案 | `children` | 后续 Issue #9 |
 | 设备与配对 | `devices`、`device_pairings`、`device_credentials` | 后续 Issue |
 | 题库与 AI | `question_banks`、`questions`、`ai_generation_jobs` | 后续 Issue |

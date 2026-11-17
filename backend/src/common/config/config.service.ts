@@ -42,4 +42,32 @@ export class AppConfigService {
   get isDatabaseConfigured(): boolean {
     return this.databaseUrl !== undefined;
   }
+
+  get jwtAccessSecret(): string | undefined {
+    return this.get('JWT_ACCESS_SECRET');
+  }
+
+  get refreshTokenPepper(): string | undefined {
+    return this.get('REFRESH_TOKEN_PEPPER');
+  }
+
+  get authAccessTokenTtlSeconds(): number {
+    return this.get('AUTH_ACCESS_TOKEN_TTL_SECONDS');
+  }
+
+  get authRefreshTokenTtlDays(): number {
+    return this.get('AUTH_REFRESH_TOKEN_TTL_DAYS');
+  }
+
+  get authSessionTtlDays(): number {
+    return this.get('AUTH_SESSION_TTL_DAYS');
+  }
+
+  get authJwtIssuer(): string {
+    return this.get('AUTH_JWT_ISSUER');
+  }
+
+  get authJwtAudience(): string {
+    return this.get('AUTH_JWT_AUDIENCE');
+  }
 }

@@ -28,3 +28,13 @@ export const API_PREFIX_PATTERN =
  * `process.env` still takes precedence over every file value.
  */
 export const DEFAULT_ENV_FILE_PATHS = ['.env.local', '.env'];
+
+/** Defaults for parent authentication sessions. */
+export const DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECONDS = 600;
+export const DEFAULT_AUTH_REFRESH_TOKEN_TTL_DAYS = 30;
+export const DEFAULT_AUTH_SESSION_TTL_DAYS = 30;
+export const DEFAULT_AUTH_JWT_ISSUER = 'studyontv-ai';
+export const DEFAULT_AUTH_JWT_AUDIENCE = 'studyontv-parent';
+
+/** Minimum secret length expected for HMAC-SHA256 keys. */
+export const AUTH_SECRET_MIN_LENGTH = 32;
