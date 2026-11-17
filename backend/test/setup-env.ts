@@ -1,6 +1,7 @@
 // NestJS relies on Reflect metadata; make sure it is loaded before the
 // application modules are imported by the test file.
 import 'reflect-metadata';
+import { applyTestAuthEnv } from './support/auth-test-config.js';
 
 /**
  * Deterministic environment for the e2e suite. Process environment variables
@@ -13,3 +14,5 @@ process.env.API_PREFIX = 'api/v1';
 // HTTP e2e tests do not require a database; an empty value disables the
 // DatabaseModule (health readiness reports 503).
 process.env.DATABASE_URL = '';
+
+applyTestAuthEnv();

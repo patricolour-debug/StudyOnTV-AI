@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import 'reflect-metadata';
+import { applyTestAuthEnv } from './support/auth-test-config.js';
 import { assertSafeTestDatabaseUrl } from './db/support/test-database.js';
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
@@ -20,3 +21,5 @@ process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL = testDatabaseUrl;
 process.env.PORT = '3000';
 process.env.API_PREFIX = 'api/v1';
+
+applyTestAuthEnv();

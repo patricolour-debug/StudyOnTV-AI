@@ -4,15 +4,23 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  Length,
   Matches,
   Max,
   Min,
+  MinLength,
   validateSync,
   type ValidationError,
 } from 'class-validator';
 import {
   API_PREFIX_PATTERN,
+  AUTH_SECRET_MIN_LENGTH,
   DEFAULT_API_PREFIX,
+  DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECONDS,
+  DEFAULT_AUTH_JWT_AUDIENCE,
+  DEFAULT_AUTH_JWT_ISSUER,
+  DEFAULT_AUTH_REFRESH_TOKEN_TTL_DAYS,
+  DEFAULT_AUTH_SESSION_TTL_DAYS,
   DEFAULT_PORT,
   NODE_ENVIRONMENTS,
   type NodeEnv,
@@ -62,11 +70,65 @@ export class EnvironmentVariables {
 
   @IsOptional()
   @IsString()
+  JWT_REFRESH_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(AUTH_SECRET_MIN_LENGTH, {
+    message: `JWT_ACCESS_SECRET must be at least ${AUTH_SECRET_MIN_LENGTH} characters`,
+  })
   JWT_ACCESS_SECRET?: string;
 
   @IsOptional()
   @IsString()
-  JWT_REFRESH_SECRET?: string;
+  @MinLength(AUTH_SECRET_MIN_LENGTH, {
+    message: `REFRESH_TOKEN_PEPPER must be at least ${AUTH_SECRET_MIN_LENGTH} characters`,
+  })
+  REFRESH_TOKEN_PEPPER?: string;
+
+  @Type(() => Number)
+  @IsInt({ message: 'AUTH_ACCESS_TOKEN_TTL_SECONDS must be an integer' })
+  @Min(60, {
+    message:
+      'AUTH_ACCESS_TOKEN_TTL_SECONDS must be greater than or equal to 60',
+  })
+  @Max(86400, {
+    message:
+      'AUTH_ACCESS_TOKEN_TTL_SECONDS must be less than or equal to 86400',
+  })
+  AUTH_ACCESS_TOKEN_TTL_SECONDS: number = DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECONDS;
+
+  @Type(() => Number)
+  @IsInt({ message: 'AUTH_REFRESH_TOKEN_TTL_DAYS must be an integer' })
+  @Min(1, {
+    message: 'AUTH_REFRESH_TOKEN_TTL_DAYS must be greater than or equal to 1',
+  })
+  @Max(90, {
+    message: 'AUTH_REFRESH_TOKEN_TTL_DAYS must be less than or equal to 90',
+  })
+  AUTH_REFRESH_TOKEN_TTL_DAYS: number = DEFAULT_AUTH_REFRESH_TOKEN_TTL_DAYS;
+
+  @Type(() => Number)
+  @IsInt({ message: 'AUTH_SESSION_TTL_DAYS must be an integer' })
+  @Min(1, {
+    message: 'AUTH_SESSION_TTL_DAYS must be greater than or equal to 1',
+  })
+  @Max(365, {
+    message: 'AUTH_SESSION_TTL_DAYS must be less than or equal to 365',
+  })
+  AUTH_SESSION_TTL_DAYS: number = DEFAULT_AUTH_SESSION_TTL_DAYS;
+
+  @IsString()
+  @Length(1, 100, {
+    message: 'AUTH_JWT_ISSUER must be between 1 and 100 characters',
+  })
+  AUTH_JWT_ISSUER: string = DEFAULT_AUTH_JWT_ISSUER;
+
+  @IsString()
+  @Length(1, 100, {
+    message: 'AUTH_JWT_AUDIENCE must be between 1 and 100 characters',
+  })
+  AUTH_JWT_AUDIENCE: string = DEFAULT_AUTH_JWT_AUDIENCE;
 
   @IsOptional()
   @IsString()
@@ -145,6 +207,20 @@ export function validateEnvironment(
     REDIS_PORT: optionalString(raw.REDIS_PORT),
     JWT_ACCESS_SECRET: optionalString(raw.JWT_ACCESS_SECRET),
     JWT_REFRESH_SECRET: optionalString(raw.JWT_REFRESH_SECRET),
+    REFRESH_TOKEN_PEPPER: optionalString(raw.REFRESH_TOKEN_PEPPER),
+    AUTH_ACCESS_TOKEN_TTL_SECONDS:
+      optionalString(raw.AUTH_ACCESS_TOKEN_TTL_SECONDS) ??
+      DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECONDS,
+    AUTH_REFRESH_TOKEN_TTL_DAYS:
+      optionalString(raw.AUTH_REFRESH_TOKEN_TTL_DAYS) ??
+      DEFAULT_AUTH_REFRESH_TOKEN_TTL_DAYS,
+    AUTH_SESSION_TTL_DAYS:
+      optionalString(raw.AUTH_SESSION_TTL_DAYS) ??
+      DEFAULT_AUTH_SESSION_TTL_DAYS,
+    AUTH_JWT_ISSUER:
+      optionalString(raw.AUTH_JWT_ISSUER) ?? DEFAULT_AUTH_JWT_ISSUER,
+    AUTH_JWT_AUDIENCE:
+      optionalString(raw.AUTH_JWT_AUDIENCE) ?? DEFAULT_AUTH_JWT_AUDIENCE,
     WECHAT_APP_ID: optionalString(raw.WECHAT_APP_ID),
     WECHAT_APP_SECRET: optionalString(raw.WECHAT_APP_SECRET),
     AI_PROVIDER: optionalString(raw.AI_PROVIDER),
@@ -177,6 +253,35 @@ export function validateEnvironment(
     throw new EnvironmentValidationError(
       'Invalid environment configuration:\n' +
         '  - DATABASE_URL: DATABASE_URL is required when NODE_ENV is production or staging',
+    );
+  }
+
+  if (instance.NODE_ENV === 'production' || instance.NODE_ENV === 'staging') {
+    const missingAuthSecrets = [
+      ['JWT_ACCESS_SECRET', instance.JWT_ACCESS_SECRET],
+      ['REFRESH_TOKEN_PEPPER', instance.REFRESH_TOKEN_PEPPER],
+    ]
+      .filter(([, value]) => !value)
+      .map(
+        ([name]) =>
+          `  - ${name}: ${name} is required when NODE_ENV is ${instance.NODE_ENV}`,
+      );
+
+    if (missingAuthSecrets.length > 0) {
+      throw new EnvironmentValidationError(
+        `Invalid environment configuration:\n${missingAuthSecrets.join('\n')}`,
+      );
+    }
+  }
+
+  if (
+    instance.JWT_ACCESS_SECRET &&
+    instance.REFRESH_TOKEN_PEPPER &&
+    instance.JWT_ACCESS_SECRET === instance.REFRESH_TOKEN_PEPPER
+  ) {
+    throw new EnvironmentValidationError(
+      'Invalid environment configuration:\n' +
+        '  - REFRESH_TOKEN_PEPPER: REFRESH_TOKEN_PEPPER must be different from JWT_ACCESS_SECRET',
     );
   }
 

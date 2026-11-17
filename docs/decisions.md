@@ -153,3 +153,59 @@
 3. 实现微信登录与账号绑定（Issue #6/#7），确保不记录明文 OpenID/UnionID。
 4. 增加家庭权限守卫、资源级授权和跨家庭越权测试（后续 Issue）。
 5. 评估数据保留、删除、匿名化与未成年人个人信息合规要求。
+
+## ADR-009：家长 Access Token 与不透明 Refresh Token 轮换
+
+- 状态：已决定（AUTH-02）
+- 决策：家长端采用「短期 HS256 JWT Access Token + 高熵不透明 Refresh Token」；Refresh Token 只存 HMAC-SHA256 摘要，使用原子轮换、重放检测、会话撤销和安全审计。微信登录接口本身不在本 ADR 范围内（Issue #6）。
+
+### 为什么使用 JWT Access Token
+
+- 受保护接口需要频繁鉴权；JWT 可避免每次请求都签发/查询 Access Token 记录。
+- HS256 实现简单，使用 `jose` 维护签名与验签，不自行实现密码学。
+- Access Token 只携带最小认证信息：内部 `users.id`、`auth_sessions.id`、`jti`、`typ`、`iss`、`aud`、`iat`、`exp`。
+- 短有效期（默认 600 秒）降低泄露风险；Guard 仍查询 Session/User 状态，登出或撤销后立即失效。
+
+### 为什么 Refresh Token 不使用 JWT
+
+- Refresh Token 生命周期长、权限高，不透明随机值更容易做到高熵、不可预测，且不携带可解码业务信息。
+- 不透明 Token 便于服务端完全控制轮换、撤销和重放检测。
+- 数据库只保存 HMAC-SHA256 摘要，即使数据库泄露也无法直接恢复可用的 Refresh Token。
+- Refresh Token 使用独立的 `REFRESH_TOKEN_PEPPER`，与 `JWT_ACCESS_SECRET` 完全分离；不满足独立性时启动校验拒绝（staging/production 强制，且两者不得相同）。
+
+### 轮换、并发与重放
+
+- `POST /api/v1/auth/refresh` 在数据库事务中执行条件 UPDATE：`WHERE status='active' AND expires_at > now`，只有一行能被更新为 `rotated`。
+- 并发刷新同一 Token 时，只有一个事务更新成功并获得新凭证；失败事务回读为已轮换并触发重放响应。
+- 重放处理在独立事务中撤销 Session、撤销该 Session 下所有 active Refresh Token，并在安全审计表记录 `refresh_token_replay_detected`。
+- 由于重放会撤销整个会话，并发双刷新后即使其中一个请求返回了成功凭证，该凭证所属 Session 也已被撤销，不能再通过 Guard 或刷新。
+- 旧 Refresh Token 记录永不删除，保留摘要、状态、`used_at` 和 `replaced_by_token_id`，用于检测重放和审计。
+
+### 会话生命周期
+
+- `auth_sessions.expires_at` 是固定绝对过期时间；刷新只更新 `last_refreshed_at`，不延长会话。
+- 新 Refresh Token 的 `expires_at` 取「当前时间 + Refresh TTL」与 Session 绝对过期时间的较小值。
+- 默认：Access Token 600 秒、Refresh Token 30 天、Session 30 天；均由 `AUTH_ACCESS_TOKEN_TTL_SECONDS`、`AUTH_REFRESH_TOKEN_TTL_DAYS`、`AUTH_SESSION_TTL_DAYS` 配置。
+- 登出撤销 Session 及全部 active Refresh Token；Access Token 即使未过期也因 Guard 的 Session 检查被拒绝。
+
+### 审计失败边界
+
+- 撤销操作先提交，再写安全事件。审计写入失败不会回滚撤销，也不会让安全事件被静默忽略：服务返回受控 500，并记录不含敏感数据的服务端错误。
+- 该策略保证「安全状态已撤销」优先于「审计成功」，同时不谎报审计成功。
+- 安全事件 metadata 只允许非敏感信息；不记录 Token、摘要、Secret、OpenID/UnionID。
+
+### 配置与密钥
+
+- `JWT_ACCESS_SECRET`、`REFRESH_TOKEN_PEPPER` 从环境变量读取，至少 32 字节；不得写死、提交或写日志。
+- staging/production 缺失或过短时启动失败；development/test 缺失时认证操作失败关闭（不提供固定默认密钥）。
+- `JWT_REFRESH_SECRET` 为历史预留项，当前不使用；不为其引入第二套 Refresh Token 机制。
+- `issuer`、`audience` 由 `AUTH_JWT_ISSUER`、`AUTH_JWT_AUDIENCE` 配置，验证时固定校验。
+- 未来需要补充密钥轮换、限流（refresh/logout）、异常设备/账号行为检测和安全事件告警。
+
+### 放弃方案
+
+- **Refresh Token 也用 JWT**：难以在不查库的情况下实现一次性轮换与重放检测，且长生命周期 JWT 泄露后风险更高。
+- **只使用不透明会话 Token（无 JWT）**：每次请求都需查库，虽然更易撤销，但不符合当前 REST API 的短期凭证设计。
+- **Passport 全家桶**：只需 JWT 验签与自定义会话校验，引入 Passport 会增加依赖与抽象，收益有限。
+- **将 Refresh Token 明文/可逆加密存储**：不符合最小泄露原则；HMAC 摘要足以做等值查找且不可恢复原文。
+- **刷新时延长 Session**：会导致会话无限续期；采用固定绝对过期时间。

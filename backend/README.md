@@ -2,7 +2,7 @@
 
 StudyOnTV AI 面向中国大陆家庭，提供「AI 出题 → 题库 → 学习任务 → 多终端答题 → 自动批改 → 学习报告」的闭环。本目录是其后端服务，采用 NestJS + TypeScript 的模块化单体架构，通过 REST + JSON 为微信小程序和 Android TV / 手机 / 平板提供 API。
 
-> 当前阶段：DB-01 用户、家庭与家庭成员核心数据模型（Prisma 模型、迁移、约束、索引与真实 PostgreSQL 集成测试）。**尚未实现任何用户可见业务功能**；仅新增 `users`、`families`、`family_members` 三张表，业务模块目录仍为占位。
+> 当前阶段：AUTH-02 家长认证会话与 Token 轮换（Access JWT、不透明 Refresh Token、轮换、重放检测、登出与会话撤销）。**微信登录接口尚未实现**（Issue #6）；仍没有任何家庭、孩子或设备业务 API。
 
 ## 技术栈
 
@@ -14,6 +14,7 @@ StudyOnTV AI 面向中国大陆家庭，提供「AI 出题 → 题库 → 学习
 | 配置     | `@nestjs/config`                      | 12.1.1                                           |
 | 数据库   | PostgreSQL                            | 17（本地 Docker `postgres:17-alpine`）           |
 | ORM      | Prisma（`prisma-client` + pg 适配器） | 7.10.1                                           |
+| 认证     | jose（HS256 JWT）                     | 6.2.17                                           |
 | 校验     | class-validator / class-transformer   | 0.15.1 / 0.5.1                                   |
 | 语言     | TypeScript                            | 6.0.3（严格模式）                                |
 | 测试     | Vitest                                | 4.1.12                                           |
@@ -21,7 +22,7 @@ StudyOnTV AI 面向中国大陆家庭，提供「AI 出题 → 题库 → 学习
 | 格式化   | Prettier                              | 3.9.10                                           |
 | API 风格 | REST + JSON，全局前缀 `/api/v1`       | —                                                |
 
-计划接入但本阶段未安装：Redis、BullMQ、微信登录、JWT 认证、AI 模型适配层。版本以 `package.json` 和 `package-lock.json` 为准。
+计划接入但本阶段未安装：Redis、BullMQ、微信登录、AI 模型适配层。版本以 `package.json` 和 `package-lock.json` 为准。
 
 ## 环境要求
 
@@ -59,13 +60,15 @@ npm install
 
 4. 启动时校验以下配置；缺失或非法会**直接启动失败**并输出明确错误：
 
-   | 变量                | 是否必需                            | 规则                                                      |
-   | ------------------- | ----------------------------------- | --------------------------------------------------------- |
-   | `NODE_ENV`          | 是（无默认值）                      | `development` / `test` / `staging` / `production`         |
-   | `PORT`              | 否                                  | 1–65535 的整数，默认 `3000`                               |
-   | `API_PREFIX`        | 否                                  | 路由前缀，默认 `api/v1`；不得有首尾 `/`、重复 `/`、空格等 |
-   | `DATABASE_URL`      | staging / production 必需；本地可选 | `postgresql://` 或 `postgres://` 连接串                   |
-   | `TEST_DATABASE_URL` | 仅集成测试需要                      | 必须本地，数据库名以 `_test` 结尾                         |
+   | 变量                   | 是否必需                            | 规则                                                      |
+   | ---------------------- | ----------------------------------- | --------------------------------------------------------- |
+   | `NODE_ENV`             | 是（无默认值）                      | `development` / `test` / `staging` / `production`         |
+   | `PORT`                 | 否                                  | 1–65535 的整数，默认 `3000`                               |
+   | `API_PREFIX`           | 否                                  | 路由前缀，默认 `api/v1`；不得有首尾 `/`、重复 `/`、空格等 |
+   | `DATABASE_URL`         | staging / production 必需；本地可选 | `postgresql://` 或 `postgres://` 连接串                   |
+   | `TEST_DATABASE_URL`    | 仅集成测试需要                      | 必须本地，数据库名以 `_test` 结尾                         |
+   | `JWT_ACCESS_SECRET`    | staging / production 必需；本地可选 | ≥ 32 字符，认证章节详述                                   |
+   | `REFRESH_TOKEN_PEPPER` | staging / production 必需；本地可选 | ≥ 32 字符，且必须不同于 `JWT_ACCESS_SECRET`               |
 
    示例错误（不包含任何密钥或配置值）：
 
@@ -74,7 +77,7 @@ npm install
      - NODE_ENV: NODE_ENV must be one of: development, test, staging, production
    ```
 
-5. 以下变量为未启用模块预留，**允许为空，不会阻止当前服务启动**：`REDIS_HOST`、`REDIS_PORT`、`JWT_ACCESS_SECRET`、`JWT_REFRESH_SECRET`、`WECHAT_APP_ID`、`WECHAT_APP_SECRET`、`AI_PROVIDER`、`AI_API_KEY`。等对应模块实际启用时，再按功能增加条件校验。
+5. 以下变量为未启用模块预留，**允许为空，不会阻止当前服务启动**：`REDIS_HOST`、`REDIS_PORT`、`JWT_REFRESH_SECRET`（历史预留，当前 Refresh Token 方案不使用）、`WECHAT_APP_ID`、`WECHAT_APP_SECRET`、`AI_PROVIDER`、`AI_API_KEY`。认证密钥与 TTL 配置见下文「家长认证（AUTH-02）」。
 
 6. `DATABASE_URL` 的缺失行为：
 
@@ -216,6 +219,94 @@ NODE_ENV=development npm run db:reset -- --confirm-local-reset
 ```
 
 `/api/v1/health/ready` 返回相同结构，仅 `check` 为 `"readiness"`；`/api/v1/health/live` 返回 `check: "liveness"` 与 `uptime_ms`，不依赖数据库。
+
+## 家长认证（AUTH-02）
+
+微信登录接口 **尚未实现**（Issue #6）；AUTH-02 提供登录成功后统一使用的会话签发基础设施，禁止微信登录自行签发 Token。实现范围包括：
+
+- 短期 JWT Access Token（HS256，默认 600 秒）。
+- 高熵不透明 Refresh Token（32 字节随机值，Base64URL；数据库只存 HMAC-SHA256 摘要）。
+- Refresh Token 原子轮换、并发控制、重放检测与会话撤销。
+- `POST /api/v1/auth/refresh`、`POST /api/v1/auth/logout`。
+- 家长 Access Token Guard：验证签名、算法、issuer、audience、过期时间、`typ`，并检查 Session/User 状态。
+- 三张认证表：`auth_sessions`、`refresh_tokens`、`auth_security_events`。
+
+### 认证配置
+
+| 变量                            | 默认               | 说明                                                                           |
+| ------------------------------- | ------------------ | ------------------------------------------------------------------------------ |
+| `JWT_ACCESS_SECRET`             | 无                 | Access Token HS256 密钥；staging/production 必需，至少 32 字节，与 Pepper 不同 |
+| `REFRESH_TOKEN_PEPPER`          | 无                 | Refresh Token HMAC 密钥；staging/production 必需，至少 32 字节                 |
+| `AUTH_ACCESS_TOKEN_TTL_SECONDS` | `600`              | Access Token 有效期（60–86400 秒）                                             |
+| `AUTH_REFRESH_TOKEN_TTL_DAYS`   | `30`               | Refresh Token 有效期（1–90 天）                                                |
+| `AUTH_SESSION_TTL_DAYS`         | `30`               | Session 绝对有效期（1–365 天），刷新不会延长                                   |
+| `AUTH_JWT_ISSUER`               | `studyontv-ai`     | JWT issuer                                                                     |
+| `AUTH_JWT_AUDIENCE`             | `studyontv-parent` | 家长端 JWT audience                                                            |
+
+- staging/production 缺少有效密钥时启动失败；development/test 允许缺失，但认证操作会失败关闭（不使用默认密钥）。本地可用以下命令生成 32 字节随机值：
+
+  ```bash
+  node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+  ```
+
+- 测试使用 `test/setup-*.ts` 中的专用测试密钥；不要在生产配置或 `.env.example` 中填写真实密钥。
+- `JWT_REFRESH_SECRET` 为历史预留变量，当前实现不使用。
+
+### 接口
+
+刷新：
+
+```http
+POST /api/v1/auth/refresh
+Content-Type: application/json
+
+{ "refresh_token": "opaque-refresh-token" }
+```
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "access_token": "new-access-token",
+    "token_type": "Bearer",
+    "expires_in": 600,
+    "refresh_token": "new-opaque-refresh-token",
+    "session_expires_at": "2026-12-17T08:00:00.000Z"
+  },
+  "request_id": "req_xxx"
+}
+```
+
+登出：
+
+```http
+POST /api/v1/auth/logout
+Content-Type: application/json
+
+{ "refresh_token": "opaque-refresh-token" }
+```
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": { "logged_out": true },
+  "request_id": "req_xxx"
+}
+```
+
+受保护接口使用 `Authorization: Bearer <access_token>`。Access Token 缺失、伪造、过期、issuer/audience/typ 错误、Session 已撤销、用户停用，以及 Refresh Token 无效/过期/重放，均返回统一的 `40100`；参数错误返回 `40000`；认证配置或安全审计写入失败返回通用 `50000`。
+
+### 安全行为
+
+- Refresh Token 只保存摘要；原文只在创建会话或刷新成功时返回一次，不写入数据库、日志、审计事件或 URL。
+- 每次成功刷新轮换 Refresh Token；旧 Token 标记为 `rotated` 保留用于重放检测。
+- 已轮换 Token 再次使用会撤销整个 Session 及剩余 active Refresh Token，并写入 `refresh_token_replay_detected` 审计事件。
+- 登出撤销 Session 与全部 active Refresh Token；即使 Access Token 未过期，也会因 Session 检查被 Guard 拒绝。
+- 并发刷新同一 Token 时最多一个请求成功；真实 PostgreSQL 集成测试覆盖该竞态。
+- 安全审计写入失败不会回滚已提交的撤销，但会使请求以通用 500 失败关闭，并记录受控服务端错误。
+- 日志不记录 Access Token、Refresh Token、摘要、Secret 或 Pepper；当前未接入 Redis 限流，后续应针对 refresh/logout 增加限流。
 
 ## 开发环境启动
 
@@ -371,6 +462,7 @@ npm run test:db      # PostgreSQL 集成测试（需要本地真实数据库）
 - request_id：透传、非法值替换、响应 Header 与日志关联。
 - 日志：结构化字段、查询串/请求头/请求体不落盘、异常脱敏、日志注入防护。
 - 数据库：`DatabaseService` 生命周期、连接失败、健康检查、重置/测试脚本安全校验；真实 PostgreSQL 集成测试见 `test:db`。
+- 认证：JWT 签发/验签、签名/过期/issuer/audience/typ 失败、Refresh Token 随机与 HMAC/Pepper、并发轮换、重放撤销、登出、过期/停用拒绝、审计失败边界、Guard 与凭证不落日志。
 
 测试专用 Controller / DTO 仅位于 `test/support/`，不会注册到生产应用。测试不依赖数据库、Redis、微信凭据或 AI Key。
 
@@ -444,16 +536,17 @@ backend/
 │   │   ├── validation/             # 全局 ValidationPipe
 │   │   ├── auth/ database/ idempotency/ pagination/   # 后续阶段占位
 │   ├── generated/prisma/           # Prisma Client（生成物，Git 忽略）
-│   ├── modules/                    # 业务模块占位（本阶段不实现）
-│   │   ├── auth/ users/ families/ children/ devices/ device-pairing/
+│   ├── modules/                    # 业务模块
+│   │   ├── auth/                   # AUTH-02：会话、Token、Guard、refresh/logout
+│   │   ├── users/ families/ children/ devices/ device-pairing/
 │   │   ├── question-banks/ questions/ ai/ learning-tasks/ answers/
 │   │   └── reports/ notifications/ audit/
 │   └── workers/                    # 异步任务占位
 │       ├── ai-generation/
 │       └── report-generation/
 ├── prisma/
-│   ├── schema.prisma               # users / families / family_members
-│   └── migrations/                 # 版本化迁移（含空 baseline）
+│   ├── schema.prisma               # 身份/家庭 + 认证会话模型
+│   └── migrations/                 # 版本化迁移（baseline + DB-01 + AUTH-02）
 ├── scripts/
 │   ├── db-reset.mjs                # 本地开发重置（内部安全校验）
 │   ├── db-test-setup.mjs           # 测试库迁移（内部安全校验）
@@ -470,16 +563,16 @@ backend/
 └── README.md
 ```
 
-业务模块目录中的 `.gitkeep` 仅用于保留空目录，不代表模块已实现。
+`modules/auth` 已包含 AUTH-02 实现；其他业务模块目录中的 `.gitkeep` 仅用于保留空目录，不代表模块已实现。
 
 ## 当前阶段与未实现功能
 
-DB-01（GitHub Issue [#4](https://github.com/patricolour-debug/StudyOnTV-AI/issues/4)）只完成 `users`、`families`、`family_members` 的数据模型、迁移、约束、索引和数据库集成测试；未实现任何登录、家庭管理或成员管理 API。以下功能**明确未实现**：
+AUTH-02（GitHub Issue [#7](https://github.com/patricolour-debug/StudyOnTV-AI/issues/7)）已完成家长认证会话、Access JWT、Refresh Token 轮换/重放检测/登出、Guard 和真实 PostgreSQL 测试；**未实现微信登录接口**。以下功能**明确未实现**：
 
+- 微信登录 `POST /api/v1/auth/wechat-login`、`jscode2session`、微信 AppID/AppSecret 接入。
+- 家庭、孩子、设备注册与扫码配对、设备凭证；任何家庭/孩子业务 API。
 - 其他业务数据模型与业务表（孩子、设备、题库、任务、答题、报告等）。
-- Redis、BullMQ。
-- 微信登录、JWT 签发/刷新/轮换、会话与权限守卫。
-- 家庭、孩子、设备注册与扫码配对、设备凭证。
+- Redis、BullMQ、refresh/logout 限流。
 - AI 出题、结构化校验、题库与题目管理。
 - 学习任务、答题、自动批改、报告与通知。
 - 微信小程序、Android 客户端、管理后台与会员支付。
@@ -499,6 +592,6 @@ DB-01（GitHub Issue [#4](https://github.com/patricolour-debug/StudyOnTV-AI/issu
 - 仓库只提交 `.env.example`，不提交 `.env`、真实密钥、数据库账号密码或用户隐私数据。
 - `DATABASE_URL` 只从环境变量读取；日志和错误响应不回显连接串或密码。
 - 迁移与重置脚本在连接前校验环境、主机和数据库名；生产环境禁止 reset/dev 命令。
-- 日志中不得输出 access token、refresh token、配对码、模型 API Key 等敏感内容；统一通过脱敏函数处理。
+- 日志中不得输出 access token、refresh token、Refresh Token 摘要、JWT Secret、Pepper、配对码、模型 API Key 等敏感内容；统一通过脱敏函数处理。
 - 家庭业务数据必须由服务端做归属与权限校验，不能依赖客户端隐藏。
 - 5xx 响应和未知异常只返回通用错误，不暴露内部实现细节。

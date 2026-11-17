@@ -154,6 +154,8 @@ describe('DATABASE_URL validation', () => {
         validateEnvironment({
           NODE_ENV: nodeEnv,
           DATABASE_URL: 'postgresql://user:pass@db.internal:5432/app',
+          JWT_ACCESS_SECRET: 'a'.repeat(32),
+          REFRESH_TOKEN_PEPPER: 'b'.repeat(32),
         }).DATABASE_URL,
       ).toBe('postgresql://user:pass@db.internal:5432/app');
     },
@@ -181,5 +183,133 @@ describe('DATABASE_URL validation', () => {
 
     expect(message).toContain('DATABASE_URL');
     expect(message).not.toContain('super-secret-password');
+  });
+});
+
+describe('parent auth configuration', () => {
+  const accessSecret = 'a'.repeat(32);
+  const pepper = 'b'.repeat(32);
+
+  it('applies safe defaults for TTLs, issuer and audience', () => {
+    const config = validateEnvironment({ NODE_ENV: 'test' });
+
+    expect(config.JWT_ACCESS_SECRET).toBeUndefined();
+    expect(config.REFRESH_TOKEN_PEPPER).toBeUndefined();
+    expect(config.AUTH_ACCESS_TOKEN_TTL_SECONDS).toBe(600);
+    expect(config.AUTH_REFRESH_TOKEN_TTL_DAYS).toBe(30);
+    expect(config.AUTH_SESSION_TTL_DAYS).toBe(30);
+    expect(config.AUTH_JWT_ISSUER).toBe('studyontv-ai');
+    expect(config.AUTH_JWT_AUDIENCE).toBe('studyontv-parent');
+  });
+
+  it('accepts explicit auth values', () => {
+    const config = validateEnvironment({
+      NODE_ENV: 'test',
+      JWT_ACCESS_SECRET: accessSecret,
+      REFRESH_TOKEN_PEPPER: pepper,
+      AUTH_ACCESS_TOKEN_TTL_SECONDS: '900',
+      AUTH_REFRESH_TOKEN_TTL_DAYS: '14',
+      AUTH_SESSION_TTL_DAYS: '60',
+      AUTH_JWT_ISSUER: 'custom-issuer',
+      AUTH_JWT_AUDIENCE: 'custom-audience',
+    });
+
+    expect(config.JWT_ACCESS_SECRET).toBe(accessSecret);
+    expect(config.REFRESH_TOKEN_PEPPER).toBe(pepper);
+    expect(config.AUTH_ACCESS_TOKEN_TTL_SECONDS).toBe(900);
+    expect(config.AUTH_REFRESH_TOKEN_TTL_DAYS).toBe(14);
+    expect(config.AUTH_SESSION_TTL_DAYS).toBe(60);
+    expect(config.AUTH_JWT_ISSUER).toBe('custom-issuer');
+    expect(config.AUTH_JWT_AUDIENCE).toBe('custom-audience');
+  });
+
+  it.each(['59', '86401', '1.5', 'not-a-number'])(
+    'rejects the invalid access-token TTL "%s"',
+    (value) => {
+      expect(() =>
+        validateEnvironment({
+          NODE_ENV: 'test',
+          AUTH_ACCESS_TOKEN_TTL_SECONDS: value,
+        }),
+      ).toThrow(/AUTH_ACCESS_TOKEN_TTL_SECONDS/);
+    },
+  );
+
+  it.each(['0', '91', '1.5'])(
+    'rejects the invalid refresh-token TTL "%s"',
+    (value) => {
+      expect(() =>
+        validateEnvironment({
+          NODE_ENV: 'test',
+          AUTH_REFRESH_TOKEN_TTL_DAYS: value,
+        }),
+      ).toThrow(/AUTH_REFRESH_TOKEN_TTL_DAYS/);
+    },
+  );
+
+  it.each(['0', '366'])('rejects the invalid session TTL "%s"', (value) => {
+    expect(() =>
+      validateEnvironment({
+        NODE_ENV: 'test',
+        AUTH_SESSION_TTL_DAYS: value,
+      }),
+    ).toThrow(/AUTH_SESSION_TTL_DAYS/);
+  });
+
+  it('rejects short auth secrets without echoing their values', () => {
+    const shortSecret = 'short-secret-value';
+    let message = '';
+
+    try {
+      validateEnvironment({
+        NODE_ENV: 'test',
+        JWT_ACCESS_SECRET: shortSecret,
+      });
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+
+    expect(message).toContain('JWT_ACCESS_SECRET');
+    expect(message).not.toContain(shortSecret);
+  });
+
+  it.each(['production', 'staging'] as const)(
+    'requires both auth secrets when NODE_ENV is %s',
+    (nodeEnv) => {
+      expect(() =>
+        validateEnvironment({
+          NODE_ENV: nodeEnv,
+          DATABASE_URL: 'postgresql://user:pass@db.internal:5432/app',
+        }),
+      ).toThrow(/JWT_ACCESS_SECRET.*REFRESH_TOKEN_PEPPER|REFRESH_TOKEN_PEPPER/);
+
+      expect(
+        validateEnvironment({
+          NODE_ENV: nodeEnv,
+          DATABASE_URL: 'postgresql://user:pass@db.internal:5432/app',
+          JWT_ACCESS_SECRET: accessSecret,
+          REFRESH_TOKEN_PEPPER: pepper,
+        }).JWT_ACCESS_SECRET,
+      ).toBe(accessSecret);
+    },
+  );
+
+  it('rejects identical JWT secret and refresh-token pepper', () => {
+    expect(() =>
+      validateEnvironment({
+        NODE_ENV: 'test',
+        JWT_ACCESS_SECRET: accessSecret,
+        REFRESH_TOKEN_PEPPER: accessSecret,
+      }),
+    ).toThrow(/different from JWT_ACCESS_SECRET/);
+  });
+
+  it('allows missing secrets in development and test', () => {
+    expect(
+      validateEnvironment({ NODE_ENV: 'development' }).JWT_ACCESS_SECRET,
+    ).toBeUndefined();
+    expect(
+      validateEnvironment({ NODE_ENV: 'test' }).REFRESH_TOKEN_PEPPER,
+    ).toBeUndefined();
   });
 });
