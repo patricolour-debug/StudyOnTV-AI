@@ -750,6 +750,7 @@ AUTH-01/02 已完成微信登录与家长会话；FAM-01 已完成家庭创建/�
 - [API 规范](../docs/api-specification.md)
 - [开发计划](../docs/development-plan.md)
 - [决策记录](../docs/decisions.md)
+- [安全测试矩阵](../docs/security-test-matrix.md)
 
 ## 安全约定
 

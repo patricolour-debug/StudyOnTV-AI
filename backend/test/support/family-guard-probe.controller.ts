@@ -1,6 +1,7 @@
-import { Controller, Get, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Req, SetMetadata, UseGuards } from '@nestjs/common';
 import { ParentAuthGuard } from '../../src/modules/auth/auth.guard.js';
 import { FamilyAccessGuard } from '../../src/modules/families/family-access.guard.js';
+import { FAMILY_PERMISSION_METADATA } from '../../src/modules/families/family-access.decorator.js';
 import {
   FamilyAccessOptional,
   RequireFamilyPermission,
@@ -29,6 +30,15 @@ export class FamilyGuardProbeController {
   @Get(':familyId/no-permission')
   @UseGuards(FamilyAccessGuard)
   noPermission(@Req() request: RequestWithFamily): Record<string, string> {
+    return {
+      family_id: request.familyContext?.family.id ?? '',
+    };
+  }
+
+  @Get(':familyId/invalid-permission')
+  @UseGuards(FamilyAccessGuard)
+  @SetMetadata(FAMILY_PERMISSION_METADATA, 'family:not_a_permission')
+  invalidPermission(@Req() request: RequestWithFamily): Record<string, string> {
     return {
       family_id: request.familyContext?.family.id ?? '',
     };

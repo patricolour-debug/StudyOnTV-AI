@@ -167,6 +167,25 @@ describe('ChildrenService', () => {
         where: { id: child.id, familyId },
       }),
     );
+    expect(harness.childModel.findFirst).toHaveBeenLastCalledWith({
+      where: { id: child.id, familyId },
+    });
+  });
+
+  it('scopes detail reads by both child id and family id', async () => {
+    const harness = createHarness();
+    const familyId = randomUUID();
+    const child = await harness.service.createChild(
+      familyId,
+      'Detail Child',
+      'primary_1',
+    );
+
+    await harness.service.getChild(familyId, child.id);
+
+    expect(harness.childModel.findFirst).toHaveBeenLastCalledWith({
+      where: { id: child.id, familyId },
+    });
   });
 
   it('deactivates and reactivates a child', async () => {
