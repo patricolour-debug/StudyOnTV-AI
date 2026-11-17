@@ -355,6 +355,166 @@ Authorization: Bearer <access_token>
 
 停用孩子仅表示档案 `status=inactive`，数据库记录保留，供历史业务关联；不进行物理删除。
 
+## Android 设备配对与管理接口（DEV-01 已实现）
+
+设备身份与家长身份完全分离：家长接口使用 Parent Access Token；设备接口使用独立 Device Access Token。家庭设备管理接口复用 `ParentAuthGuard + FamilyAccessGuard`，设备 `me` 接口使用 `DeviceAuthGuard`。
+
+### 配对初始化
+
+`POST /api/v1/devices/pairing/init`，无需 Access Token。
+
+```json
+{
+  "display_name": "客厅电视",
+  "device_type": "tv",
+  "platform": "android",
+  "model": "Android TV",
+  "app_version": "0.1.0",
+  "public_key": {
+    "kty": "EC",
+    "crv": "P-256",
+    "x": "base64url-x",
+    "y": "base64url-y"
+  }
+}
+```
+
+- `public_key` 必须是 P-256 EC JWK，坐标 base64url；服务端验证曲线。
+- 不接收 family_id/user_id/role/status。
+- 创建 pending 设备和 pending 配对；配对码 256-bit 随机，仅返回一次，数据库只存 SHA-256 摘要。
+- 默认配对码 5 分钟有效；初始化按 IP 做进程内频率限制。
+- 成功 HTTP 201：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "device_id": "device-uuid",
+    "pairing_id": "pairing-uuid",
+    "pairing_code": "one-time-code",
+    "challenge": "server-random-challenge",
+    "expires_at": "2026-11-17T12:05:00.000Z"
+  },
+  "request_id": "req_xxx"
+}
+```
+
+### 家长确认配对
+
+`POST /api/v1/devices/pairing/confirm?family_id=<uuid>`，需要家长 Access Token。
+
+权限：`family:manage_content`（ParentAuthGuard + FamilyAccessGuard）。
+
+```json
+{ "pairing_code": "one-time-code" }
+```
+
+- 校验配对码摘要、未过期、设备仍 pending_pairing、家庭 active、成员 active、家长权限。
+- 原子 pending → confirmed，保存 confirmedFamilyId/confirmedByUserId/confirmedAt。
+- 同一配对码第二次确认（包括另一个家庭）返回 400，不会重复绑定。
+- 成功 HTTP 200：`{device_id, status:"confirmed", expires_at}`。
+
+### 设备凭证交换
+
+`POST /api/v1/devices/pairing/exchange`，无需家长 Token。
+
+```json
+{
+  "pairing_code": "one-time-code",
+  "signature": "base64url-der-ecdsa-signature"
+}
+```
+
+设备必须用 P-256 私钥对以下 UTF-8 文本做 SHA-256 ECDSA（DER 签名）签名：
+
+```text
+studyontv-device-pairing:v1
+device_id:<device_id>
+pairing_id:<pairing_id>
+challenge:<challenge>
+expires_at:<expires_at ISO-8601>
+```
+
+- 校验 confirmed、未过期、设备 pending、家庭 active、公钥签名。
+- 非法签名原子递增 attempt_count；默认最多 10 次。
+- 同一事务内 confirmed → exchanged、设备 pending_pairing → active 并写入 family_id/paired_at、创建设备凭证。
+- 并发重复交换最多一个成功。
+- 成功 HTTP 200：
+
+```json
+{
+  "device_id": "device-uuid",
+  "access_token": "device-access-jwt",
+  "token_type": "Bearer",
+  "expires_in": 600,
+  "refresh_token": "opaque-device-refresh-token",
+  "credential_expires_at": "2026-12-17T12:05:00.000Z"
+}
+```
+
+### 家庭设备列表
+
+`GET /api/v1/devices?family_id=<uuid>`，家长 Access Token，权限 `family:read`。
+
+返回该家庭 devices（包括 active/revoked 历史），字段：
+
+`device_id`、`display_name`、`device_type`、`platform`、`model`、`app_version`、`status`、`online_status`、`last_seen_at`、`paired_at`。
+
+- `online_status` 由 `last_seen_at` 与配置阈值动态计算（默认 180 秒）；不写入设备生命周期状态。
+- 不返回公钥、配对码、Token/摘要。
+- 不返回其他家庭设备。
+
+### 设备心跳
+
+`POST /api/v1/devices/me/heartbeat`，Device Access Token。
+
+```json
+{ "app_version": "0.1.1" }
+```
+
+- device_id 只来自验证后的 Device Access Token，不接受 body 指定。
+- 更新 last_seen_at；revoked 设备/撤销凭证返回 401。
+- 心跳不能恢复设备；按设备做进程内频率限制。
+- 成功返回 `{device_id, last_seen_at}`。
+
+### 设备 Refresh Token 轮换
+
+`POST /api/v1/devices/me/refresh`，不需要旧 Device Access Token。
+
+```json
+{ "refresh_token": "opaque-device-refresh-token" }
+```
+
+- HMAC-SHA256 摘要查找；独立 `DEVICE_REFRESH_TOKEN_PEPPER`。
+- 校验设备 active、家庭 active、凭证 active/未过期。
+- 原子消费旧凭证并创建新凭证，返回新 Access/Refresh Token。
+- 旧 Refresh Token 重放会撤销该设备全部 active 凭证，返回 401。
+- 解绑后旧 refresh 不能换新 token。
+
+### 家长解绑设备
+
+`POST /api/v1/devices/:id/revoke?family_id=<uuid>`，家长 Access Token，权限 `family:manage_content`。
+
+- 设备查询同时匹配 `device.id + family_id`；跨家庭/不存在统一 404。
+- 事务内设备 → revoked、active 凭证 → revoked、pending/confirmed 配对 → cancelled；exchanged 历史保留。
+- 返回 `{revoked:true, device_id}`；重复解绑幂等。
+- 解绑后旧 Access/Refresh Token 立即失效。
+- 不提供设备物理删除 API。
+
+### 设备错误与认证边界
+
+| 场景 | HTTP | code |
+| --- | --- | --- |
+| 未认证/设备 Token 缺失、伪造、过期、凭证撤销、设备 revoked | 401 | 40100 |
+| viewer 确认配对/解绑、缺少管理权限 | 403 | 40300 |
+| 家庭非成员/不存在、跨家庭设备、设备不存在 | 404 | 40400 |
+| 配对码/签名/设备公钥/参数非法、配对过期、重复消费 | 400 | 40000 |
+| 初始化/心跳频率超限 | 429 | 42900 |
+| 服务端异常 | 500 | 50000 |
+
+家长 Access Token 不能访问设备 `me` 接口；设备 Access Token 不能访问家长家庭接口。配对码、公钥签名、Device Token 原文不得写入日志。
+
 ## 初步端点清单
 
 | 模块 | 方法与路径 |
@@ -364,8 +524,8 @@ Authorization: Bearer <access_token>
 | 登出（已实现） | POST `/auth/logout` |
 | 家庭（已实现） | POST `/families`；GET `/families/current` |
 | 孩子（已实现） | POST `/children`；GET `/children`；GET/PATCH `/children/:id` |
-| 设备配对 | POST `/devices/pairing`；POST `/devices/pairing/confirm` |
-| 设备管理 | GET `/devices`；POST `/devices/:id/commands` |
+| 设备配对（已实现） | POST `/devices/pairing/init`；POST `/devices/pairing/confirm`；POST `/devices/pairing/exchange` |
+| 设备管理（已实现基础） | GET `/devices`；POST `/devices/me/heartbeat`；POST `/devices/me/refresh`；POST `/devices/:id/revoke` |
 | AI 出题 | POST `/ai/generate-questions`；GET `/ai/jobs/:id` |
 | AI 校验 | POST `/ai/validate-questions`；POST `/ai/evaluate-answer` |
 | 题库 | `/question-banks`、`/questions` |

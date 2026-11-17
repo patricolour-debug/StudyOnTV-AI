@@ -24,6 +24,11 @@ const validWechatConfig = {
   WECHAT_ID_HASH_PEPPER: TEST_WECHAT_ID_HASH_PEPPER,
 };
 
+const validDeviceConfig = {
+  DEVICE_ACCESS_TOKEN_SECRET: 'd'.repeat(32),
+  DEVICE_REFRESH_TOKEN_PEPPER: 'e'.repeat(32),
+};
+
 function validationMessage(input: Record<string, unknown>): string {
   try {
     validateEnvironment(input);
@@ -181,6 +186,7 @@ describe('DATABASE_URL validation', () => {
           JWT_ACCESS_SECRET: 'a'.repeat(32),
           REFRESH_TOKEN_PEPPER: 'b'.repeat(32),
           ...validWechatConfig,
+          ...validDeviceConfig,
         }).DATABASE_URL,
       ).toBe('postgresql://user:pass@db.internal:5432/app');
     },
@@ -315,6 +321,7 @@ describe('parent auth configuration', () => {
           JWT_ACCESS_SECRET: accessSecret,
           REFRESH_TOKEN_PEPPER: pepper,
           ...validWechatConfig,
+          ...validDeviceConfig,
         }).JWT_ACCESS_SECRET,
       ).toBe(accessSecret);
     },
@@ -518,6 +525,7 @@ describe('WeChat configuration', () => {
           ...validWechatConfig,
           JWT_ACCESS_SECRET: 'a'.repeat(32),
           REFRESH_TOKEN_PEPPER: 'b'.repeat(32),
+          ...validDeviceConfig,
         }),
       ).not.toThrow();
 
@@ -529,6 +537,126 @@ describe('WeChat configuration', () => {
           REFRESH_TOKEN_PEPPER: 'b'.repeat(32),
         }),
       ).toThrow(/WECHAT_APP_ID/);
+    },
+  );
+});
+
+describe('device configuration', () => {
+  it('applies safe defaults and leaves device secrets optional in test', () => {
+    const config = validateEnvironment({ NODE_ENV: 'test' });
+
+    expect(config.DEVICE_ACCESS_TOKEN_SECRET).toBeUndefined();
+    expect(config.DEVICE_REFRESH_TOKEN_PEPPER).toBeUndefined();
+    expect(config.DEVICE_ACCESS_TOKEN_TTL_SECONDS).toBe(600);
+    expect(config.DEVICE_REFRESH_TOKEN_TTL_DAYS).toBe(30);
+    expect(config.DEVICE_PAIRING_TTL_MINUTES).toBe(5);
+    expect(config.DEVICE_ONLINE_THRESHOLD_SECONDS).toBe(180);
+    expect(config.DEVICE_PAIRING_MAX_ATTEMPTS).toBe(10);
+    expect(config.DEVICE_JWT_ISSUER).toBe('studyontv-ai');
+    expect(config.DEVICE_JWT_AUDIENCE).toBe('studyontv-device');
+  });
+
+  it('accepts explicit device settings', () => {
+    const config = validateEnvironment({
+      NODE_ENV: 'test',
+      ...validDeviceConfig,
+      DEVICE_ACCESS_TOKEN_TTL_SECONDS: '900',
+      DEVICE_REFRESH_TOKEN_TTL_DAYS: '14',
+      DEVICE_PAIRING_TTL_MINUTES: '10',
+      DEVICE_ONLINE_THRESHOLD_SECONDS: '120',
+      DEVICE_PAIRING_MAX_ATTEMPTS: '5',
+    });
+
+    expect(config.DEVICE_ACCESS_TOKEN_TTL_SECONDS).toBe(900);
+    expect(config.DEVICE_REFRESH_TOKEN_TTL_DAYS).toBe(14);
+    expect(config.DEVICE_PAIRING_TTL_MINUTES).toBe(10);
+    expect(config.DEVICE_ONLINE_THRESHOLD_SECONDS).toBe(120);
+    expect(config.DEVICE_PAIRING_MAX_ATTEMPTS).toBe(5);
+  });
+
+  it.each(['59', '3601', '1.5', 'nope'])(
+    'rejects invalid device access TTL "%s"',
+    (value) => {
+      expect(() =>
+        validateEnvironment({
+          NODE_ENV: 'test',
+          DEVICE_ACCESS_TOKEN_TTL_SECONDS: value,
+        }),
+      ).toThrow(/DEVICE_ACCESS_TOKEN_TTL_SECONDS/);
+    },
+  );
+
+  it.each(['0', '91', '1.5'])(
+    'rejects invalid device refresh TTL "%s"',
+    (value) => {
+      expect(() =>
+        validateEnvironment({
+          NODE_ENV: 'test',
+          DEVICE_REFRESH_TOKEN_TTL_DAYS: value,
+        }),
+      ).toThrow(/DEVICE_REFRESH_TOKEN_TTL_DAYS/);
+    },
+  );
+
+  it.each(['0', '16', '1.5'])('rejects invalid pairing TTL "%s"', (value) => {
+    expect(() =>
+      validateEnvironment({
+        NODE_ENV: 'test',
+        DEVICE_PAIRING_TTL_MINUTES: value,
+      }),
+    ).toThrow(/DEVICE_PAIRING_TTL_MINUTES/);
+  });
+
+  it('rejects identical device secrets or reuse of parent secrets', () => {
+    expect(() =>
+      validateEnvironment({
+        NODE_ENV: 'test',
+        ...validDeviceConfig,
+        DEVICE_REFRESH_TOKEN_PEPPER:
+          validDeviceConfig.DEVICE_ACCESS_TOKEN_SECRET,
+      }),
+    ).toThrow(/different from DEVICE_ACCESS_TOKEN_SECRET/);
+
+    expect(() =>
+      validateEnvironment({
+        NODE_ENV: 'test',
+        ...validDeviceConfig,
+        JWT_ACCESS_SECRET: validDeviceConfig.DEVICE_ACCESS_TOKEN_SECRET,
+      }),
+    ).toThrow(/different from JWT_ACCESS_SECRET/);
+
+    expect(() =>
+      validateEnvironment({
+        NODE_ENV: 'test',
+        ...validDeviceConfig,
+        REFRESH_TOKEN_PEPPER: validDeviceConfig.DEVICE_REFRESH_TOKEN_PEPPER,
+      }),
+    ).toThrow(/different from REFRESH_TOKEN_PEPPER/);
+  });
+
+  it.each(['production', 'staging'] as const)(
+    'requires device secrets when NODE_ENV is %s',
+    (nodeEnv) => {
+      expect(() =>
+        validateEnvironment({
+          NODE_ENV: nodeEnv,
+          DATABASE_URL: 'postgresql://user:pass@db.internal:5432/app',
+          JWT_ACCESS_SECRET: 'a'.repeat(32),
+          REFRESH_TOKEN_PEPPER: 'b'.repeat(32),
+          ...validWechatConfig,
+        }),
+      ).toThrow(/DEVICE_ACCESS_TOKEN_SECRET/);
+
+      expect(() =>
+        validateEnvironment({
+          NODE_ENV: nodeEnv,
+          DATABASE_URL: 'postgresql://user:pass@db.internal:5432/app',
+          JWT_ACCESS_SECRET: 'a'.repeat(32),
+          REFRESH_TOKEN_PEPPER: 'b'.repeat(32),
+          ...validWechatConfig,
+          ...validDeviceConfig,
+        }),
+      ).not.toThrow();
     },
   );
 });

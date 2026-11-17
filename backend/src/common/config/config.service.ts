@@ -94,4 +94,40 @@ export class AppConfigService {
   get wechatApiTimeoutMs(): number {
     return this.get('WECHAT_API_TIMEOUT_MS');
   }
+
+  get deviceAccessTokenSecret(): string | undefined {
+    return this.get('DEVICE_ACCESS_TOKEN_SECRET');
+  }
+
+  get deviceRefreshTokenPepper(): string | undefined {
+    return this.get('DEVICE_REFRESH_TOKEN_PEPPER');
+  }
+
+  get deviceAccessTokenTtlSeconds(): number {
+    return this.get('DEVICE_ACCESS_TOKEN_TTL_SECONDS');
+  }
+
+  get deviceRefreshTokenTtlDays(): number {
+    return this.get('DEVICE_REFRESH_TOKEN_TTL_DAYS');
+  }
+
+  get devicePairingTtlMinutes(): number {
+    return this.get('DEVICE_PAIRING_TTL_MINUTES');
+  }
+
+  get deviceOnlineThresholdSeconds(): number {
+    return this.get('DEVICE_ONLINE_THRESHOLD_SECONDS');
+  }
+
+  get devicePairingMaxAttempts(): number {
+    return this.get('DEVICE_PAIRING_MAX_ATTEMPTS');
+  }
+
+  get deviceJwtIssuer(): string {
+    return this.get('DEVICE_JWT_ISSUER');
+  }
+
+  get deviceJwtAudience(): string {
+    return this.get('DEVICE_JWT_AUDIENCE');
+  }
 }

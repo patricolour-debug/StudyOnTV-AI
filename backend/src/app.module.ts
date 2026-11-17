@@ -9,6 +9,8 @@ import { AppValidationPipe } from './common/validation/app-validation.pipe.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { FamiliesModule } from './modules/families/families.module.js';
 import { ChildrenModule } from './modules/children/children.module.js';
+import { DevicesModule } from './modules/devices/devices.module.js';
+import { DevicePairingModule } from './modules/device-pairing/device-pairing.module.js';
 
 /**
  * Root module of the StudyOnTV AI backend.
@@ -25,6 +27,8 @@ import { ChildrenModule } from './modules/children/children.module.js';
     AuthModule,
     FamiliesModule,
     ChildrenModule,
+    DevicesModule,
+    DevicePairingModule,
   ],
   providers: [
     AppValidationPipe,

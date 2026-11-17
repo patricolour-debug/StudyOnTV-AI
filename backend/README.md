@@ -2,7 +2,7 @@
 
 StudyOnTV AI 面向中国大陆家庭，提供「AI 出题 → 题库 → 学习任务 → 多终端答题 → 自动批改 → 学习报告」的闭环。本目录是其后端服务，采用 NestJS + TypeScript 的模块化单体架构，通过 REST + JSON 为微信小程序和 Android TV / 手机 / 平板提供 API。
 
-> 当前阶段：AUTH-01/02 微信登录与家长会话、FAM-01 家庭创建/访问授权，以及 CHILD-01 家庭内孩子档案 CRUD。家庭成员邀请/角色管理、设备等业务仍未实现；未使用真实微信凭据做联调。
+> 当前阶段：AUTH-01/02、FAM-01、CHILD-01 与 DEV-01 Android 设备注册/配对/管理已实现。家庭成员邀请/角色管理、设备任务分发、题库、学习任务等仍未实现；未使用真实微信凭据或真实 Android 设备做联调。
 
 ## 技术栈
 
@@ -141,7 +141,7 @@ TEST_DATABASE_URL=postgresql://studyontv:studyontv_dev_password@127.0.0.1:5432/s
   ```
 
 - `DatabaseService` 持有唯一的 Prisma Client（`@prisma/adapter-pg` + `pg` Pool），应用启动时连接并验证，关闭时释放；业务模块**不得**自行 `new PrismaClient()`。
-- 当前 `schema.prisma` 已包含 `users`、`families`、`family_members` 三个模型；孩子、设备、题库、任务、答题等表由后续 Issue 添加。业务代码不得绕过 `DatabaseService` 直接创建 Prisma Client。
+- 当前 `schema.prisma` 已包含身份/家庭/孩子/设备/认证相关模型；题库、任务、答题等表由后续 Issue 添加。业务代码不得绕过 `DatabaseService` 直接创建 Prisma Client。
 - Prisma Client 生成到 `src/generated/prisma/`，该目录被 Git 忽略；`npm install` 之外的 `build` / `start` / `test` 脚本会自动执行 `prisma generate`。手动生成可执行 `npm run db:generate`。
 
 ## 数据库迁移
@@ -466,6 +466,46 @@ curl -X PATCH "http://localhost:3000/api/v1/children/$CHILD_ID?family_id=$FAMILY
 - viewer 只能读取，parent/owner 可创建/更新。
 - 同一用户属于家庭 A/B 时，用 A 的 family_id 访问 B 的 child_id 返回 404，不能读取或修改 B 数据。
 
+## Android 设备（DEV-01）
+
+设备身份与家长身份完全分离。家长使用现有 Access Token；设备使用独立的 Device Access Token / Refresh Token。
+
+### 配置
+
+| 变量                                        | 默认                                | 说明                                                                                |
+| ------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------- |
+| `DEVICE_ACCESS_TOKEN_SECRET`                | 无                                  | Device JWT HS256 密钥；staging/production 必需，≥32 字符                            |
+| `DEVICE_REFRESH_TOKEN_PEPPER`               | 无                                  | Device Refresh Token HMAC 密钥；staging/production 必需，≥32 字符，且独立于家长密钥 |
+| `DEVICE_ACCESS_TOKEN_TTL_SECONDS`           | `600`                               | Device Access Token 有效期（60–3600 秒）                                            |
+| `DEVICE_REFRESH_TOKEN_TTL_DAYS`             | `30`                                | Device Refresh Token 有效期（1–90 天）                                              |
+| `DEVICE_PAIRING_TTL_MINUTES`                | `5`                                 | 配对码有效期（1–15 分钟）                                                           |
+| `DEVICE_ONLINE_THRESHOLD_SECONDS`           | `180`                               | lastSeenAt 在线判定阈值                                                             |
+| `DEVICE_PAIRING_MAX_ATTEMPTS`               | `10`                                | 配对签名失败上限（3–20）                                                            |
+| `DEVICE_JWT_ISSUER` / `DEVICE_JWT_AUDIENCE` | `studyontv-ai` / `studyontv-device` | Device JWT issuer/audience                                                          |
+
+- 设备密钥必须彼此不同，也不得复用家长 `JWT_ACCESS_SECRET` / `REFRESH_TOKEN_PEPPER`。
+- development/test 缺失时设备操作失败关闭；staging/production 启动校验。
+
+### API
+
+| 方法 | 路径                                         | 鉴权                                       |
+| ---- | -------------------------------------------- | ------------------------------------------ |
+| POST | `/api/v1/devices/pairing/init`               | 无（设备初始化）                           |
+| POST | `/api/v1/devices/pairing/confirm?family_id=` | 家长 Access Token，`family:manage_content` |
+| POST | `/api/v1/devices/pairing/exchange`           | 无（设备 P-256 签名）                      |
+| GET  | `/api/v1/devices?family_id=`                 | 家长，`family:read`                        |
+| POST | `/api/v1/devices/me/heartbeat`               | Device Access Token                        |
+| POST | `/api/v1/devices/me/refresh`                 | Device Refresh Token                       |
+| POST | `/api/v1/devices/:id/revoke?family_id=`      | 家长，`family:manage_content`              |
+
+配对码 256-bit CSPRNG，数据库只存 SHA-256；默认 5 分钟、一次性消费。设备交换必须用 P-256 私钥对 `device_id + pairing_id + challenge + expires_at` 的 canonical 文本签名。设备列表不返回公钥/Token/摘要；解绑后旧 Access/Refresh 立即失效；不提供物理删除。
+
+### 测试
+
+- `test/device-auth.e2e-spec.ts`：无数据库 DeviceAuth 边界。
+- `test/db/devices.db-spec.ts`：真实 PostgreSQL + HTTP 配对、签名、并发、凭证轮换/重放、心跳、解绑、跨家庭。
+- 设备/配对 HTTP 测试需要真实数据库，由 `npm run test:db` 执行。
+
 ## 开发环境启动
 
 ```bash
@@ -482,7 +522,7 @@ npm run start:dev
 {"timestamp":"2026-11-11T06:42:10.723Z","level":"info","context":"Bootstrap","message":"NODE_ENV=development"}
 ```
 
-当前注册健康检查、家长认证、家庭基础和孩子档案 Controller（`/api/v1/children` 等）；成员管理、设备等业务路径仍返回统一格式的 404。
+当前注册健康检查、家长认证、家庭/孩子/设备 Controller；成员管理、设备任务分发等未实现路径仍返回统一格式的 404。
 
 其他启动方式：
 
@@ -624,8 +664,9 @@ npm run test:db      # PostgreSQL 集成测试（需要本地真实数据库）
 - 微信登录：Provider 成功/超时/网络/限流/无效 code/异常 JSON、AES-256-GCM 加解密与篡改检测、HMAC 作用域、用户复用/创建/UnionID 补全/停用拒绝/并发 P2002、HTTP 登录接口与真实 PostgreSQL 集成。
 - 家庭：创建事务与 owner membership、家庭/成员权限矩阵、当前家庭 0/1/多家庭选择、FamilyAccessGuard 路径/查询与冲突、跨用户 404、非法 UUID、removed/archived/disabled 拒绝、唯一约束、事务失败回滚、HTTP 响应和 Request ID。
 - 孩子：创建/列表/详情/更新、active 默认过滤与 include_inactive、inactive 恢复、跨家庭 IDOR（含同一用户 A/B 家庭）、viewer 只读、昵称/年级校验、child.id + familyId 查询条件、事务外数据保留。
+- 设备：配对码哈希/过期/一次性、P-256 签名、并发交换、凭证轮换/重放、心跳、在线状态、解绑、跨家庭设备隔离、家长/设备 Token 隔离。
 
-家庭和孩子接口的 HTTP E2E 需要真实家长 Session，因此与 PostgreSQL 集成测试一起在 `test/db/families.db-spec.ts` / `test/db/children.db-spec.ts` 中执行（`npm run test:db`）；无数据库的 `test:e2e` 保持原有认证/健康检查覆盖。测试专用 Controller / DTO 仅位于 `test/support/`，不会注册到生产应用。测试不依赖 Redis、微信真实凭据或 AI Key。
+家庭、孩子和设备接口的 HTTP E2E 需要真实家长/设备 Session 或 PostgreSQL，因此与数据库集成测试一起在 `test/db/{families,children,devices}.db-spec.ts` 中执行（`npm run test:db`）；无数据库的 `test:e2e` 保持认证/设备认证边界覆盖。测试专用 Controller / DTO 仅位于 `test/support/`，不会注册到生产应用。测试不依赖 Redis、微信真实凭据或 AI Key。
 
 ## 代码检查与格式化
 
@@ -701,6 +742,8 @@ backend/
 │   │   ├── auth/                   # AUTH-01/02：微信登录、会话、Token、Guard
 │   │   ├── families/              # FAM-01：家庭创建、当前家庭、访问授权
 │   │   ├── children/              # CHILD-01：孩子档案 CRUD
+│   │   ├── devices/               # DEV-01：设备、凭证、心跳、解绑
+│   │   ├── device-pairing/        # DEV-01：配对初始化/确认/交换
 │   │   ├── users/ devices/ device-pairing/
 │   │   ├── question-banks/ questions/ ai/ learning-tasks/ answers/
 │   │   └── reports/ notifications/ audit/
@@ -709,7 +752,7 @@ backend/
 │       └── report-generation/
 ├── prisma/
 │   ├── schema.prisma               # 身份/家庭 + 认证会话 + 孩子档案
-│   └── migrations/                 # 版本化迁移（baseline + DB-01 + AUTH-02 + CHILD-01；AUTH-01 无新迁移）
+│   └── migrations/                 # 版本化迁移（baseline + DB-01 + AUTH-02 + CHILD-01 + DEV-01；AUTH-01 无新迁移）
 ├── scripts/
 │   ├── db-reset.mjs                # 本地开发重置（内部安全校验）
 │   ├── db-test-setup.mjs           # 测试库迁移（内部安全校验）
@@ -726,16 +769,16 @@ backend/
 └── README.md
 ```
 
-`modules/auth`、`modules/families`、`modules/children` 已包含对应实现；其他业务模块目录中的 `.gitkeep` 仅用于保留空目录，不代表模块已实现。
+`modules/auth`、`modules/families`、`modules/children`、`modules/devices`、`modules/device-pairing` 已包含对应实现；其他业务模块目录中的 `.gitkeep` 仅用于保留空目录，不代表模块已实现。
 
 ## 当前阶段与未实现功能
 
-AUTH-01/02 已完成微信登录与家长会话；FAM-01 已完成家庭创建/查询/授权；CHILD-01（Issue [#9](https://github.com/patricolour-debug/StudyOnTV-AI/issues/9)）已完成家庭内孩子档案 CRUD 与归属校验。**尚未使用真实微信 AppID/AppSecret 进行联调**，测试使用 Mock Provider。以下功能**明确未实现**：
+AUTH-01/02、FAM-01、CHILD-01 与 DEV-01（设备注册/配对/凭证/心跳/解绑）已完成。**尚未使用真实微信 AppID/AppSecret 或真实 Android 设备进行联调**，测试使用 Mock/临时密钥。以下功能**明确未实现**：
 
 - 家庭成员邀请/加入/移除/角色修改、家庭转让、家庭归档/恢复 API。
-- 设备注册与扫码配对、设备凭证。
+- 设备任务分发、题目同步、远程命令、WebSocket/MQTT、设备管理后台。
 - 孩子档案的物理删除、生日/性别/学校/地址等扩展资料。
-- 其他业务数据模型与业务表（设备、题库、任务、答题、报告等）。
+- 其他业务数据模型与业务表（题库、任务、答题、报告等）。
 - Redis、BullMQ、refresh/logout/wechat-login 应用层限流。
 - AI 出题、结构化校验、题库与题目管理。
 - 学习任务、答题、自动批改、报告与通知。

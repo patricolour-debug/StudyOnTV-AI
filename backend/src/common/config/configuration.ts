@@ -41,3 +41,12 @@ export const AUTH_SECRET_MIN_LENGTH = 32;
 
 /** Default timeout for WeChat jscode2session requests. */
 export const DEFAULT_WECHAT_API_TIMEOUT_MS = 5000;
+
+export const DEVICE_SECRET_MIN_LENGTH = 32;
+export const DEFAULT_DEVICE_ACCESS_TOKEN_TTL_SECONDS = 600;
+export const DEFAULT_DEVICE_REFRESH_TOKEN_TTL_DAYS = 30;
+export const DEFAULT_DEVICE_PAIRING_TTL_MINUTES = 5;
+export const DEFAULT_DEVICE_ONLINE_THRESHOLD_SECONDS = 180;
+export const DEFAULT_DEVICE_PAIRING_MAX_ATTEMPTS = 10;
+export const DEFAULT_DEVICE_JWT_ISSUER = 'studyontv-ai';
+export const DEFAULT_DEVICE_JWT_AUDIENCE = 'studyontv-device';

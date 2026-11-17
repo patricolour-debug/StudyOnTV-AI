@@ -21,8 +21,16 @@ import {
   DEFAULT_AUTH_JWT_ISSUER,
   DEFAULT_AUTH_REFRESH_TOKEN_TTL_DAYS,
   DEFAULT_AUTH_SESSION_TTL_DAYS,
+  DEFAULT_DEVICE_ACCESS_TOKEN_TTL_SECONDS,
+  DEFAULT_DEVICE_JWT_AUDIENCE,
+  DEFAULT_DEVICE_JWT_ISSUER,
+  DEFAULT_DEVICE_ONLINE_THRESHOLD_SECONDS,
+  DEFAULT_DEVICE_PAIRING_MAX_ATTEMPTS,
+  DEFAULT_DEVICE_PAIRING_TTL_MINUTES,
+  DEFAULT_DEVICE_REFRESH_TOKEN_TTL_DAYS,
   DEFAULT_PORT,
   DEFAULT_WECHAT_API_TIMEOUT_MS,
+  DEVICE_SECRET_MIN_LENGTH,
   NODE_ENVIRONMENTS,
   type NodeEnv,
 } from './configuration.js';
@@ -185,6 +193,88 @@ export class EnvironmentVariables {
 
   @IsOptional()
   @IsString()
+  @MinLength(DEVICE_SECRET_MIN_LENGTH, {
+    message: `DEVICE_ACCESS_TOKEN_SECRET must be at least ${DEVICE_SECRET_MIN_LENGTH} characters`,
+  })
+  DEVICE_ACCESS_TOKEN_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(DEVICE_SECRET_MIN_LENGTH, {
+    message: `DEVICE_REFRESH_TOKEN_PEPPER must be at least ${DEVICE_SECRET_MIN_LENGTH} characters`,
+  })
+  DEVICE_REFRESH_TOKEN_PEPPER?: string;
+
+  @Type(() => Number)
+  @IsInt({ message: 'DEVICE_ACCESS_TOKEN_TTL_SECONDS must be an integer' })
+  @Min(60, {
+    message:
+      'DEVICE_ACCESS_TOKEN_TTL_SECONDS must be greater than or equal to 60',
+  })
+  @Max(3600, {
+    message:
+      'DEVICE_ACCESS_TOKEN_TTL_SECONDS must be less than or equal to 3600',
+  })
+  DEVICE_ACCESS_TOKEN_TTL_SECONDS: number =
+    DEFAULT_DEVICE_ACCESS_TOKEN_TTL_SECONDS;
+
+  @Type(() => Number)
+  @IsInt({ message: 'DEVICE_REFRESH_TOKEN_TTL_DAYS must be an integer' })
+  @Min(1, {
+    message: 'DEVICE_REFRESH_TOKEN_TTL_DAYS must be greater than or equal to 1',
+  })
+  @Max(90, {
+    message: 'DEVICE_REFRESH_TOKEN_TTL_DAYS must be less than or equal to 90',
+  })
+  DEVICE_REFRESH_TOKEN_TTL_DAYS: number = DEFAULT_DEVICE_REFRESH_TOKEN_TTL_DAYS;
+
+  @Type(() => Number)
+  @IsInt({ message: 'DEVICE_PAIRING_TTL_MINUTES must be an integer' })
+  @Min(1, {
+    message: 'DEVICE_PAIRING_TTL_MINUTES must be greater than or equal to 1',
+  })
+  @Max(15, {
+    message: 'DEVICE_PAIRING_TTL_MINUTES must be less than or equal to 15',
+  })
+  DEVICE_PAIRING_TTL_MINUTES: number = DEFAULT_DEVICE_PAIRING_TTL_MINUTES;
+
+  @Type(() => Number)
+  @IsInt({ message: 'DEVICE_ONLINE_THRESHOLD_SECONDS must be an integer' })
+  @Min(30, {
+    message:
+      'DEVICE_ONLINE_THRESHOLD_SECONDS must be greater than or equal to 30',
+  })
+  @Max(3600, {
+    message:
+      'DEVICE_ONLINE_THRESHOLD_SECONDS must be less than or equal to 3600',
+  })
+  DEVICE_ONLINE_THRESHOLD_SECONDS: number =
+    DEFAULT_DEVICE_ONLINE_THRESHOLD_SECONDS;
+
+  @Type(() => Number)
+  @IsInt({ message: 'DEVICE_PAIRING_MAX_ATTEMPTS must be an integer' })
+  @Min(3, {
+    message: 'DEVICE_PAIRING_MAX_ATTEMPTS must be greater than or equal to 3',
+  })
+  @Max(20, {
+    message: 'DEVICE_PAIRING_MAX_ATTEMPTS must be less than or equal to 20',
+  })
+  DEVICE_PAIRING_MAX_ATTEMPTS: number = DEFAULT_DEVICE_PAIRING_MAX_ATTEMPTS;
+
+  @IsString()
+  @Length(1, 100, {
+    message: 'DEVICE_JWT_ISSUER must be between 1 and 100 characters',
+  })
+  DEVICE_JWT_ISSUER: string = DEFAULT_DEVICE_JWT_ISSUER;
+
+  @IsString()
+  @Length(1, 100, {
+    message: 'DEVICE_JWT_AUDIENCE must be between 1 and 100 characters',
+  })
+  DEVICE_JWT_AUDIENCE: string = DEFAULT_DEVICE_JWT_AUDIENCE;
+
+  @IsOptional()
+  @IsString()
   AI_PROVIDER?: string;
 
   @IsOptional()
@@ -256,6 +346,61 @@ function decodeBase64Url32ByteKey(value: string): Buffer | undefined {
   }
   const decoded = Buffer.from(value, 'base64url');
   return decoded.length === 32 ? decoded : undefined;
+}
+
+function validateDeviceSecrets(instance: EnvironmentVariables): void {
+  if (
+    (instance.NODE_ENV === 'production' || instance.NODE_ENV === 'staging') &&
+    (!instance.DEVICE_ACCESS_TOKEN_SECRET ||
+      !instance.DEVICE_REFRESH_TOKEN_PEPPER)
+  ) {
+    const missing = [
+      ['DEVICE_ACCESS_TOKEN_SECRET', instance.DEVICE_ACCESS_TOKEN_SECRET],
+      ['DEVICE_REFRESH_TOKEN_PEPPER', instance.DEVICE_REFRESH_TOKEN_PEPPER],
+    ]
+      .filter(([, value]) => !value)
+      .map(
+        ([name]) =>
+          `  - ${name}: ${name} is required when NODE_ENV is ${instance.NODE_ENV}`,
+      );
+
+    throw new EnvironmentValidationError(
+      `Invalid environment configuration:\n${missing.join('\n')}`,
+    );
+  }
+
+  const pairs: Array<[string, string | undefined]> = [
+    ['JWT_ACCESS_SECRET', instance.JWT_ACCESS_SECRET],
+    ['REFRESH_TOKEN_PEPPER', instance.REFRESH_TOKEN_PEPPER],
+  ];
+
+  if (
+    instance.DEVICE_ACCESS_TOKEN_SECRET &&
+    instance.DEVICE_REFRESH_TOKEN_PEPPER &&
+    instance.DEVICE_ACCESS_TOKEN_SECRET === instance.DEVICE_REFRESH_TOKEN_PEPPER
+  ) {
+    throw new EnvironmentValidationError(
+      'Invalid environment configuration:\n' +
+        '  - DEVICE_REFRESH_TOKEN_PEPPER: DEVICE_REFRESH_TOKEN_PEPPER must be different from DEVICE_ACCESS_TOKEN_SECRET',
+    );
+  }
+
+  for (const [deviceName, deviceSecret] of [
+    ['DEVICE_ACCESS_TOKEN_SECRET', instance.DEVICE_ACCESS_TOKEN_SECRET],
+    ['DEVICE_REFRESH_TOKEN_PEPPER', instance.DEVICE_REFRESH_TOKEN_PEPPER],
+  ] as const) {
+    if (!deviceSecret) {
+      continue;
+    }
+    for (const [name, secret] of pairs) {
+      if (secret && deviceSecret === secret) {
+        throw new EnvironmentValidationError(
+          'Invalid environment configuration:\n' +
+            `  - ${deviceName}: ${deviceName} must be different from ${name}`,
+        );
+      }
+    }
+  }
 }
 
 function validateWechatIdentityKeys(instance: EnvironmentVariables): void {
@@ -363,6 +508,29 @@ export function validateEnvironment(
     WECHAT_API_TIMEOUT_MS:
       optionalString(raw.WECHAT_API_TIMEOUT_MS) ??
       DEFAULT_WECHAT_API_TIMEOUT_MS,
+    DEVICE_ACCESS_TOKEN_SECRET: optionalString(raw.DEVICE_ACCESS_TOKEN_SECRET),
+    DEVICE_REFRESH_TOKEN_PEPPER: optionalString(
+      raw.DEVICE_REFRESH_TOKEN_PEPPER,
+    ),
+    DEVICE_ACCESS_TOKEN_TTL_SECONDS:
+      optionalString(raw.DEVICE_ACCESS_TOKEN_TTL_SECONDS) ??
+      DEFAULT_DEVICE_ACCESS_TOKEN_TTL_SECONDS,
+    DEVICE_REFRESH_TOKEN_TTL_DAYS:
+      optionalString(raw.DEVICE_REFRESH_TOKEN_TTL_DAYS) ??
+      DEFAULT_DEVICE_REFRESH_TOKEN_TTL_DAYS,
+    DEVICE_PAIRING_TTL_MINUTES:
+      optionalString(raw.DEVICE_PAIRING_TTL_MINUTES) ??
+      DEFAULT_DEVICE_PAIRING_TTL_MINUTES,
+    DEVICE_ONLINE_THRESHOLD_SECONDS:
+      optionalString(raw.DEVICE_ONLINE_THRESHOLD_SECONDS) ??
+      DEFAULT_DEVICE_ONLINE_THRESHOLD_SECONDS,
+    DEVICE_PAIRING_MAX_ATTEMPTS:
+      optionalString(raw.DEVICE_PAIRING_MAX_ATTEMPTS) ??
+      DEFAULT_DEVICE_PAIRING_MAX_ATTEMPTS,
+    DEVICE_JWT_ISSUER:
+      optionalString(raw.DEVICE_JWT_ISSUER) ?? DEFAULT_DEVICE_JWT_ISSUER,
+    DEVICE_JWT_AUDIENCE:
+      optionalString(raw.DEVICE_JWT_AUDIENCE) ?? DEFAULT_DEVICE_JWT_AUDIENCE,
     AI_PROVIDER: optionalString(raw.AI_PROVIDER),
     AI_API_KEY: optionalString(raw.AI_API_KEY),
   };
@@ -452,6 +620,7 @@ export function validateEnvironment(
   }
 
   validateWechatIdentityKeys(instance);
+  validateDeviceSecrets(instance);
 
   return instance;
 }

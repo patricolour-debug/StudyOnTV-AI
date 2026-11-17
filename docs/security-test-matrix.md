@@ -1,6 +1,6 @@
 # 家庭隔离与越权访问安全测试矩阵（SEC-01）
 
-> 范围：当前已实现的后端认证（AUTH-01/02）、家庭访问授权（FAM-01）、孩子档案（CHILD-01）及家庭隔离测试基线。设备、题库、学习任务、答题、报告等尚未实现，不在本矩阵的“已实现”范围；未来模块必须按本文末的规则补齐测试。
+> 范围：当前已实现的后端认证（AUTH-01/02）、家庭访问授权（FAM-01）、孩子档案（CHILD-01）及设备注册/配对（DEV-01）。题库、学习任务、答题、报告等尚未实现，不在本矩阵的“已实现”范围；未来模块必须按本文末的规则补齐测试。
 
 ## 1. 安全目标与边界
 
@@ -146,7 +146,45 @@ npm run test:db   # 真实 PostgreSQL + HTTP 安全/集成测试
 
 `test/db/*.db-spec.ts` 由 `vitest.config.db.ts` 自动发现，`npm run test:db` 先执行 `prisma migrate deploy` 到 `TEST_DATABASE_URL`。CI 的 PostgreSQL integration tests 步骤执行该命令；测试失败会使 CI 失败，不使用 `continue-on-error`。
 
-## 10. 未来家庭业务模块的强制要求
+## 10. 设备认证、配对与家庭隔离（DEV-01）
+
+| 场景 | 期望 | 测试 |
+| --- | --- | --- |
+| 未提供设备 Token 访问 `/devices/me/heartbeat` | 401 / 40100 | `device-auth.e2e-spec.ts` > “rejects device endpoints without a device token” |
+| 伪造/格式错误设备 JWT | 401 / 40100 | 同上 “rejects malformed device tokens” |
+| 过期设备 JWT | 401 / 40100 | 同上 “rejects an expired device access token” |
+| 家长 Access Token 访问设备接口 | 401 / 40100 | 同上 “rejects a parent access token on device endpoints” |
+| 设备 Access Token 访问家长家庭接口 | 401 / 40100 | `devices.db-spec.ts` > “confirms and exchanges a pairing, then authenticates the device” |
+| 设备 Token 缺失时访问设备 Token 必需接口 | 401 | 同上 |
+| 配对初始化创建 pending 设备 + 哈希码 | 201，数据库不存原文 | `devices.db-spec.ts` > “initializes a pending pairing without storing the raw code” |
+| 非法公钥/未知字段（family_id/user_id/status） | 400，不创建设备 | “rejects invalid init input and forged ownership/status fields” |
+| 未确认交换 | 400 | “rejects expired and unconfirmed pairings” |
+| 配对过期确认/交换 | 400 | 同上 |
+| 错误 ECDSA 签名 | 400，attempt_count 增加 | “rejects invalid signatures and allows only one concurrent exchange” |
+| 正确签名交换 | 200，设备 active + 凭证 | “confirms and exchanges a pairing, then authenticates the device” |
+| 并发重复交换 | 最多一个 200 | “rejects invalid signatures and allows only one concurrent exchange” |
+| 同一配对码确认两个家庭 | 400，confirmedFamily 不变 | “enforces confirm roles and family membership” |
+| viewer 确认/解绑 | 403 | “enforces confirm roles…” / “allows viewer device list…” |
+| 非成员/archived/removed 确认 | 404 | 同上 |
+| removed 成员/archived 家庭管理设备 | 404；设备心跳/refresh 401（家庭 inactive） | `devices.db-spec.ts` > “blocks device management after member removal or family archival” |
+| 家庭 A 用户查看/解绑家庭 B 设备 | 404，B 设备不变 | “isolates devices across families and prevents cross-family revoke” |
+| disabled 用户管理设备 | 401 | “allows viewer device list…” |
+| 设备列表不返回其他家庭/Token/摘要 | 只含家庭设备 | 同上；正常配对测试 |
+| 心跳更新 last_seen_at | 200 | “confirms and exchanges…” |
+| revoked 设备心跳 | 401 | “revokes a device…” |
+| 解绑后旧 Access/Refresh 失效 | 401 | “revokes a device…” |
+| Refresh 正常轮换 | 200，新 token | “rotates refresh tokens…” |
+| 旧 Refresh 重放 | 401，active 凭证撤销 | 同上 |
+| body 伪造 device_id | 400 | “rejects forged device identity fields…” |
+| 设备物理删除 | 无接口；revoke 保留历史 | “revokes a device…”（无 DELETE 路由，设备记录保留） |
+
+设备测试文件：
+
+- `backend/test/device-auth.e2e-spec.ts`：无数据库设备认证边界。
+- `backend/test/db/devices.db-spec.ts`：真实 PostgreSQL + HTTP 配对/凭证/心跳/解绑/跨家庭。
+- 设备接口使用 `DeviceAuthGuard`；家长设备接口使用 ParentAuthGuard + FamilyAccessGuard。
+
+## 11. 未来家庭业务模块的强制要求
 
 新增设备、题库、学习任务、答题、报告等家庭业务时，必须：
 
@@ -158,5 +196,6 @@ npm run test:db   # 真实 PostgreSQL + HTTP 安全/集成测试
 6. 新增表保留 `family_id` 外键与 `RESTRICT` 删除策略（除非有单独 ADR）。
 7. 对每个新资源至少增加：非成员读取、跨家庭读取、跨家庭修改、资源枚举、已移除成员、归档家庭、disabled 用户、真实 PostgreSQL + HTTP 测试。
 8. CI 必须自动发现并执行新测试；不得跳过或标记为 expected failure。
+9. 设备相关新业务必须继续使用独立 DeviceAuthGuard，不接受客户端 device_id，且所有设备资源查询绑定 family_id/device_id。
 
 > 当前已实现的只有认证、家庭访问授权和孩子档案；本矩阵不声称设备、题库、任务、答题、报告已完成。
