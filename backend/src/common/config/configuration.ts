@@ -38,3 +38,6 @@ export const DEFAULT_AUTH_JWT_AUDIENCE = 'studyontv-parent';
 
 /** Minimum secret length expected for HMAC-SHA256 keys. */
 export const AUTH_SECRET_MIN_LENGTH = 32;
+
+/** Default timeout for WeChat jscode2session requests. */
+export const DEFAULT_WECHAT_API_TIMEOUT_MS = 5000;

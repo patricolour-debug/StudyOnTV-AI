@@ -123,7 +123,7 @@
   - 加密密钥和 HMAC 密钥由密钥管理服务或环境变量注入，不存入数据库、不写日志、不返回客户端。
   - 密文应包含密钥版本信息，以支持轮换。
   - 轮换需要重加密密文并重新计算 HMAC 摘要；具体流程由后续身份安全 Issue 实现。
-- DB-01 不实现加密服务、HMAC 服务、微信 API、登录或密钥管理；测试使用模拟密文和测试 HMAC 摘要，不写入任何真实微信标识。
+- DB-01 阶段不实现加密服务、HMAC 服务、微信 API、登录或密钥管理；后续 AUTH-01 已在现有字段上实现真实 AES-256-GCM 加密与 HMAC 摘要，详见 ADR-010。
 
 ### 删除策略
 
@@ -209,3 +209,80 @@
 - **Passport 全家桶**：只需 JWT 验签与自定义会话校验，引入 Passport 会增加依赖与抽象，收益有限。
 - **将 Refresh Token 明文/可逆加密存储**：不符合最小泄露原则；HMAC 摘要足以做等值查找且不可恢复原文。
 - **刷新时延长 Session**：会导致会话无限续期；采用固定绝对过期时间。
+
+## ADR-010：微信小程序登录与身份标识保护
+
+- 状态：已决定（AUTH-01）
+- 决策：服务端调用微信官方 `GET https://api.weixin.qq.com/sns/jscode2session` 验证小程序临时 code，以 OpenID 作为唯一主查找身份；OpenID/UnionID 使用 AES-256-GCM 加密、HMAC-SHA256 摘要查询；成功解析内部用户后调用 AUTH-02 的 `createParentSession()` 签发会话。
+
+### 微信官方 code2Session
+
+- 只允许服务端使用 `WECHAT_APP_ID` / `WECHAT_APP_SECRET` 调用微信接口；AppSecret 不进入小程序、不写日志、不参与本地身份加密/HMAC。
+- 请求参数：`appid`、`secret`、`js_code`、`grant_type=authorization_code`；默认超时 5000ms（`WECHAT_API_TIMEOUT_MS`，1000–15000ms）。
+- 不自动重试登录 code；code 一次性使用，重复使用按无效 code 处理。
+- 只提取 OpenID 和可选 UnionID，`session_key` 不落库、不返回、不记录。
+- 上游分类：无效/重复 code → 401；限流 → 429；超时、网络、HTTP 失败、系统繁忙、JSON/字段异常 → 受控 503；配置缺失 → 受控 503。上游 `errmsg`、响应全文和完整 URL 不返回客户端。
+
+### 为什么以 OpenID 为主查找身份
+
+- OpenID 在同一微信小程序 AppID 内稳定且唯一，直接对应“这个微信用户在该小程序中的身份”。
+- `users.wechat_openid_hash` 已有唯一约束，适合做并发安全的查找/创建主键，不需要新增表或第二套用户体系。
+- 内部业务仍统一使用 `users.id`；OpenID 不是主键、不对外暴露。
+- OpenID HMAC 输入包含 AppID 作用域，避免未来多 AppID 时相同 OpenID 字符串被错误关联。
+
+### UnionID 的地位
+
+- UnionID 可以缺失，不要求微信一定返回；缺失时登录仍成功，字段保持 nullable。
+- 已有用户此前没有 UnionID、后续登录取得时，可在 `wechat_unionid_hash IS NULL` 条件下安全补全。
+- 已有不同 UnionID 时不覆盖、不自动合并两个内部用户；仅记录不含身份值的受控告警。
+- 本版本不以 UnionID 作为主查找键，也不实现微信账号合并/多账号绑定。
+
+### AES-256-GCM 身份加密
+
+- 加密算法：AES-256-GCM，密钥 32 字节，随机 12 字节 nonce，16 字节认证标签。
+- 序列化：`v1.<key_id>.<nonce_base64url>.<ciphertext_base64url>.<tag_base64url>`。
+- 版本号和 `key_id` 作为 AAD 绑定；每次加密使用独立随机 nonce，禁止复用。
+- 提供 `decryptIdentity()` 用于未来业务读取身份；篡改密文/标签或 key_id 不匹配时解密失败。
+- 密钥来自 `WECHAT_ID_ENCRYPTION_KEY`（Base64URL 32 字节）和 `WECHAT_ID_ENCRYPTION_KEY_ID`；密钥版本化格式为未来重加密/轮换保留空间，完整轮换机制后续实现。
+
+### HMAC-SHA256 查询摘要
+
+- OpenID：`HMAC-SHA256(WECHAT_ID_HASH_PEPPER, "openid:" + WECHAT_APP_ID + ":" + openid)`。
+- UnionID：`HMAC-SHA256(WECHAT_ID_HASH_PEPPER, "unionid:" + unionid)`。
+- 摘要为十六进制，存 `wechat_openid_hash` / `wechat_unionid_hash`；OpenID 摘要唯一，UnionID 摘要普通索引。
+- 禁止普通 SHA256、Base64、AppSecret、JWT Secret 或 Refresh Pepper 作为身份摘要密钥。
+
+### 密钥分离
+
+- `WECHAT_ID_ENCRYPTION_KEY` 与 `WECHAT_ID_HASH_PEPPER` 必须是 Base64URL 编码且解码后恰好 32 字节，二者不同。
+- 两者均不得等于 `JWT_ACCESS_SECRET` 或 `REFRESH_TOKEN_PEPPER`；AppSecret 仅用于微信上游调用。
+- staging/production 缺失或格式错误时启动失败；development/test 允许缺少真实凭据，但实际登录失败关闭（返回受控 503），不使用假身份或默认密钥。
+- 所有密钥从 `AppConfigService` 读取，业务代码不直接读取 `process.env`。
+
+### 用户创建与并发
+
+- 主查找键为 `wechat_openid_hash`；找到即复用内部 `users.id`。
+- 未找到时加密 OpenID/UnionID、计算摘要并创建用户。
+- 并发首次登录可能同时查询不到并同时创建；依赖现有 `users_wechat_openid_hash_key` 唯一约束，捕获 Prisma `P2002` 后重新查询已有用户。禁止删除唯一约束、返回 500 或创建重复用户。
+- 并发请求最终使用同一个内部 user，并各自调用 `createParentSession()` 建立独立合法 Session。
+- 查找到 disabled 用户时不由 AUTH-01 创建替代用户；调用会话服务并由 AUTH-02 拒绝。
+
+### 失败与日志
+
+- 微信上游失败发生在用户创建之前，不产生用户或 Session。
+- 登录日志只记录 request_id、Provider 成功/失败类别、用户新建/复用状态和内部 user_id。
+- 禁止记录 code、OpenID、UnionID、session_key、AppSecret、完整微信请求 URL、上游响应全文、身份密文/摘要、Access/Refresh Token 和密钥。
+
+### 单一 AppID 边界
+
+- 本版本仅支持一个微信小程序 AppID；配置只有一个 `WECHAT_APP_ID`。
+- 未来接入多个 AppID 时，必须重新设计身份作用域、账号绑定和合并规则，可能需要新增 `app_id` 维度字段/表及 migration；本次不提前实现多 AppID 账号体系。
+
+### 放弃方案
+
+- **客户端直接调用微信接口**：会暴露 AppSecret，且无法保证 code 服务端验证。
+- **明文/Base64 存储 OpenID/UnionID**：不符合隐私与最小泄露原则。
+- **普通 SHA256 作为查询摘要**：低熵身份可被字典攻击，必须使用带独立 Pepper 的 HMAC。
+- **UnionID 自动合并账号**：UnionID 跨应用，直接合并会产生不可逆的错误账号关联。
+- **用 AppSecret 兼任加密/HMAC 密钥**：违反密钥分离，AppSecret 轮换会导致历史身份不可读。
+- **为微信登录新增第二套用户表/新 schema**：现有 `users` 字段与唯一约束已足够，新增表会破坏身份单一来源。

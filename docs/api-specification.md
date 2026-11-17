@@ -46,9 +46,43 @@
 - 参数校验失败返回 `40000`，`details` 为 `[{ field, message }]` 字段级错误列表；其余错误的 `details` 可选。
 - request_id 由服务端生成或透传合法客户端值，并写入响应 Header 与响应体。
 
-## 家长认证接口（AUTH-02 已实现）
+## 家长认证接口（AUTH-01 / AUTH-02 已实现）
 
-受保护接口使用 `Authorization: Bearer <access_token>`。Access Token 为短期 JWT（HS256），包含 `sub`（内部用户 ID）、`sid`（会话 ID）、`typ=parent_access`、`iss`、`aud`、`iat`、`exp`、`jti`，默认有效期 600 秒（配置项 `AUTH_ACCESS_TOKEN_TTL_SECONDS`）。微信登录接口 `POST /auth/wechat-login` **尚未实现**，由 Issue #6 接入。
+受保护接口使用 `Authorization: Bearer <access_token>`。Access Token 为短期 JWT（HS256），包含 `sub`（内部用户 ID）、`sid`（会话 ID）、`typ=parent_access`、`iss`、`aud`、`iat`、`exp`、`jti`，默认有效期 600 秒（配置项 `AUTH_ACCESS_TOKEN_TTL_SECONDS`）。
+
+### POST `/api/v1/auth/wechat-login`
+
+请求体：
+
+```json
+{ "code": "wechat-temporary-code" }
+```
+
+- `code` 为微信小程序 `wx.login()` 返回的临时凭证，必须是 1–512 个非空白字符。
+- 服务端调用微信官方 `GET https://api.weixin.qq.com/sns/jscode2session` 验证；客户端不得直接调用微信接口。
+- 成功后按 OpenID 摘要查找或创建内部用户，并调用 AUTH-02 会话服务签发凭证。
+
+成功（HTTP 200）：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "user": { "id": "internal-uuid" },
+    "access_token": "access-token",
+    "token_type": "Bearer",
+    "expires_in": 600,
+    "refresh_token": "opaque-refresh-token",
+    "session_expires_at": "2026-12-17T08:00:00.000Z"
+  },
+  "request_id": "req_xxx"
+}
+```
+
+- 响应只包含内部 `user.id` 和会话凭证，不包含 OpenID、UnionID、session_key、AppSecret、微信原始响应、客户端 code、身份密文或 HMAC 摘要。
+- 同一微信身份重复登录复用同一个内部用户；并发首次登录由数据库唯一约束保护，不会创建重复用户。
+- 微信上游失败不会创建用户；用户停用时按 AUTH-02 拒绝签发会话。
 
 ### POST `/api/v1/auth/refresh`
 
@@ -104,8 +138,13 @@
 | 场景 | HTTP | code |
 | --- | --- | --- |
 | 请求体参数缺失/格式错误 | 400 | 40000 |
+| 微信 code 无效、重复使用 | 401 | 40100 |
+| 微信接口限流 | 429 | 42900 |
+| 微信接口超时、网络/系统故障、返回格式错误 | 503 | 50000 |
+| 微信登录配置缺失或加密/HMAC 配置无效 | 503 | 50000 |
+| 用户停用 | 403 | 40300 |
 | Access Token 缺失、伪造、过期、issuer/audience/typ 错误 | 401 | 40100 |
-| Session 已撤销/过期、用户停用 | 401 | 40100 |
+| Session 已撤销/过期 | 401 | 40100 |
 | Refresh Token 无效、过期、已轮换重放 | 401 | 40100 |
 | 认证配置缺失或安全审计写入失败 | 500 | 50000 |
 
@@ -115,7 +154,7 @@ Token 失败统一使用 `40100` 和通用消息，避免泄露用户、Session 
 
 | 模块 | 方法与路径 |
 |---|---|
-| 登录（未实现，Issue #6） | POST `/auth/wechat-login` |
+| 登录（已实现） | POST `/auth/wechat-login` |
 | 刷新（已实现） | POST `/auth/refresh` |
 | 登出（已实现） | POST `/auth/logout` |
 | 家庭 | GET/POST `/families`；GET `/families/current` |

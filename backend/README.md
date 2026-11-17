@@ -2,7 +2,7 @@
 
 StudyOnTV AI 面向中国大陆家庭，提供「AI 出题 → 题库 → 学习任务 → 多终端答题 → 自动批改 → 学习报告」的闭环。本目录是其后端服务，采用 NestJS + TypeScript 的模块化单体架构，通过 REST + JSON 为微信小程序和 Android TV / 手机 / 平板提供 API。
 
-> 当前阶段：AUTH-02 家长认证会话与 Token 轮换（Access JWT、不透明 Refresh Token、轮换、重放检测、登出与会话撤销）。**微信登录接口尚未实现**（Issue #6）；仍没有任何家庭、孩子或设备业务 API。
+> 当前阶段：AUTH-01 微信小程序登录服务端接入（官方 `jscode2session`、AES-256-GCM 身份加密、HMAC 查询摘要、用户查找/创建/并发保护）与 AUTH-02 家长会话 Token 轮换。仍没有任何家庭、孩子或设备业务 API；未使用真实微信凭据做联调。
 
 ## 技术栈
 
@@ -22,7 +22,7 @@ StudyOnTV AI 面向中国大陆家庭，提供「AI 出题 → 题库 → 学习
 | 格式化   | Prettier                              | 3.9.10                                           |
 | API 风格 | REST + JSON，全局前缀 `/api/v1`       | —                                                |
 
-计划接入但本阶段未安装：Redis、BullMQ、微信登录、AI 模型适配层。版本以 `package.json` 和 `package-lock.json` 为准。
+计划接入但本阶段未安装：Redis、BullMQ、AI 模型适配层。版本以 `package.json` 和 `package-lock.json` 为准。
 
 ## 环境要求
 
@@ -77,7 +77,7 @@ npm install
      - NODE_ENV: NODE_ENV must be one of: development, test, staging, production
    ```
 
-5. 以下变量为未启用模块预留，**允许为空，不会阻止当前服务启动**：`REDIS_HOST`、`REDIS_PORT`、`JWT_REFRESH_SECRET`（历史预留，当前 Refresh Token 方案不使用）、`WECHAT_APP_ID`、`WECHAT_APP_SECRET`、`AI_PROVIDER`、`AI_API_KEY`。认证密钥与 TTL 配置见下文「家长认证（AUTH-02）」。
+5. 以下变量为未启用模块预留，**允许为空，不会阻止当前服务启动**：`REDIS_HOST`、`REDIS_PORT`、`JWT_REFRESH_SECRET`（历史预留，当前 Refresh Token 方案不使用）、`AI_PROVIDER`、`AI_API_KEY`。认证与微信配置见下文「家长认证（AUTH-01 / AUTH-02）」。
 
 6. `DATABASE_URL` 的缺失行为：
 
@@ -220,9 +220,11 @@ NODE_ENV=development npm run db:reset -- --confirm-local-reset
 
 `/api/v1/health/ready` 返回相同结构，仅 `check` 为 `"readiness"`；`/api/v1/health/live` 返回 `check: "liveness"` 与 `uptime_ms`，不依赖数据库。
 
-## 家长认证（AUTH-02）
+## 家长认证（AUTH-01 / AUTH-02）
 
-微信登录接口 **尚未实现**（Issue #6）；AUTH-02 提供登录成功后统一使用的会话签发基础设施，禁止微信登录自行签发 Token。实现范围包括：
+AUTH-01 已实现微信小程序登录服务端链路：服务端调用微信官方 `jscode2session` 验证临时 `code`，使用 AES-256-GCM 加密 OpenID/UnionID、HMAC-SHA256 生成查询摘要，按 OpenID 摘要查找或创建内部用户，最后调用 AUTH-02 的 `createParentSession()` 签发会话。微信登录本身不自行签发 JWT 或生成 Refresh Token。
+
+AUTH-02 提供统一会话签发基础设施，禁止微信登录自行签发 Token。实现范围包括：
 
 - 短期 JWT Access Token（HS256，默认 600 秒）。
 - 高熵不透明 Refresh Token（32 字节随机值，Base64URL；数据库只存 HMAC-SHA256 摘要）。
@@ -252,9 +254,71 @@ NODE_ENV=development npm run db:reset -- --confirm-local-reset
 - 测试使用 `test/setup-*.ts` 中的专用测试密钥；不要在生产配置或 `.env.example` 中填写真实密钥。
 - `JWT_REFRESH_SECRET` 为历史预留变量，当前实现不使用。
 
+### 微信登录（AUTH-01）
+
+```text
+小程序 wx.login() → code
+  → POST /api/v1/auth/wechat-login
+  → WeChatAuthProvider（服务端 GET api.weixin.qq.com/sns/jscode2session）
+  → OpenID / 可选 UnionID
+  → AES-256-GCM 加密 + HMAC-SHA256 摘要
+  → 按 wechat_openid_hash 查找用户 / 创建用户（P2002 并发复用）
+  → AuthSessionService.createParentSession()
+  → 返回内部 user.id + Access/Refresh Token
+```
+
+### 微信配置
+
+| 变量                          | 默认   | 说明                                                               |
+| ----------------------------- | ------ | ------------------------------------------------------------------ |
+| `WECHAT_APP_ID`               | 无     | 小程序 AppID；staging/production 必需                              |
+| `WECHAT_APP_SECRET`           | 无     | 小程序 AppSecret；仅服务端使用，staging/production 必需            |
+| `WECHAT_ID_ENCRYPTION_KEY`    | 无     | Base64URL 编码的 32 字节 AES-256-GCM 密钥；staging/production 必需 |
+| `WECHAT_ID_ENCRYPTION_KEY_ID` | 无     | 密文格式中的密钥版本标识；staging/production 必需                  |
+| `WECHAT_ID_HASH_PEPPER`       | 无     | Base64URL 编码的 32 字节 HMAC 密钥；staging/production 必需        |
+| `WECHAT_API_TIMEOUT_MS`       | `5000` | `jscode2session` 超时（1000–15000 毫秒）                           |
+
+- 加密密钥与 HMAC 密钥必须解码后恰好为 32 字节，且二者不同，也不得等于 `JWT_ACCESS_SECRET` / `REFRESH_TOKEN_PEPPER`。
+- staging/production 缺少完整微信配置时启动失败；development/test 允许缺失，但实际登录失败关闭并返回受控 503。
+- 本地生成密钥：
+
+  ```bash
+  node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+  ```
+
+- AppID/AppSecret 由部署环境注入，不得写入仓库或 `.env.example` 真实值。
+- 测试使用 `test/support/auth-test-config.ts` 中明确标记的 test-only 密钥，不调用真实微信接口（Provider 使用 Mock）；**尚未完成真实微信联调**。
+
 ### 接口
 
-刷新：
+#### 微信登录
+
+```http
+POST /api/v1/auth/wechat-login
+Content-Type: application/json
+
+{ "code": "wechat-temporary-code" }
+```
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "user": { "id": "internal-uuid" },
+    "access_token": "access-token",
+    "token_type": "Bearer",
+    "expires_in": 600,
+    "refresh_token": "opaque-refresh-token",
+    "session_expires_at": "2026-12-17T08:00:00.000Z"
+  },
+  "request_id": "req_xxx"
+}
+```
+
+响应不包含 OpenID、UnionID、session_key、AppSecret、微信原始响应、客户端 code、身份密文或 HMAC 摘要。错误映射：参数错误 `40000`、无效/重复 code `40100`、微信限流 `42900`、超时/上游不可用/配置缺失 `50000`（HTTP 503）、用户停用按 AUTH-02 返回 `40300`。
+
+#### 刷新
 
 ```http
 POST /api/v1/auth/refresh
@@ -307,6 +371,9 @@ Content-Type: application/json
 - 并发刷新同一 Token 时最多一个请求成功；真实 PostgreSQL 集成测试覆盖该竞态。
 - 安全审计写入失败不会回滚已提交的撤销，但会使请求以通用 500 失败关闭，并记录受控服务端错误。
 - 日志不记录 Access Token、Refresh Token、摘要、Secret 或 Pepper；当前未接入 Redis 限流，后续应针对 refresh/logout 增加限流。
+- 微信登录日志只记录 `request_id`、Provider 成功/失败类别、用户新建/复用状态和内部 `user_id`；不记录 code、OpenID、UnionID、session_key、完整微信 URL 或上游响应。
+- OpenID/UnionID 使用 AES-256-GCM 加密，格式为 `v1.<key_id>.<nonce>.<ciphertext>.<tag>`；查询摘要使用 HMAC-SHA256，OpenID 摘要包含 AppID 作用域。数据库不保存明文身份或 session_key。
+- 同一 OpenID 并发首次登录由 `users.wechat_openid_hash` 唯一约束保护；捕获 Prisma `P2002` 后重新查询已有用户，不返回 500、不创建重复用户。
 
 ## 开发环境启动
 
@@ -324,7 +391,7 @@ npm run start:dev
 {"timestamp":"2026-11-11T06:42:10.723Z","level":"info","context":"Bootstrap","message":"NODE_ENV=development"}
 ```
 
-除健康检查 `GET /api/v1/health`、`GET /api/v1/health/live`、`GET /api/v1/health/ready` 外，本阶段没有注册任何业务 Controller，因此其他 `/api/v1` 路径会返回统一格式的 404，这是预期行为。
+当前仅注册健康检查和家长认证 Controller（`/api/v1/auth/wechat-login`、`/api/v1/auth/refresh`、`/api/v1/auth/logout`）；家庭、孩子、设备等业务路径仍返回统一格式的 404。
 
 其他启动方式：
 
@@ -463,6 +530,7 @@ npm run test:db      # PostgreSQL 集成测试（需要本地真实数据库）
 - 日志：结构化字段、查询串/请求头/请求体不落盘、异常脱敏、日志注入防护。
 - 数据库：`DatabaseService` 生命周期、连接失败、健康检查、重置/测试脚本安全校验；真实 PostgreSQL 集成测试见 `test:db`。
 - 认证：JWT 签发/验签、签名/过期/issuer/audience/typ 失败、Refresh Token 随机与 HMAC/Pepper、并发轮换、重放撤销、登出、过期/停用拒绝、审计失败边界、Guard 与凭证不落日志。
+- 微信登录：Provider 成功/超时/网络/限流/无效 code/异常 JSON、AES-256-GCM 加解密与篡改检测、HMAC 作用域、用户复用/创建/UnionID 补全/停用拒绝/并发 P2002、HTTP 登录接口与真实 PostgreSQL 集成。
 
 测试专用 Controller / DTO 仅位于 `test/support/`，不会注册到生产应用。测试不依赖数据库、Redis、微信凭据或 AI Key。
 
@@ -537,7 +605,7 @@ backend/
 │   │   ├── auth/ database/ idempotency/ pagination/   # 后续阶段占位
 │   ├── generated/prisma/           # Prisma Client（生成物，Git 忽略）
 │   ├── modules/                    # 业务模块
-│   │   ├── auth/                   # AUTH-02：会话、Token、Guard、refresh/logout
+│   │   ├── auth/                   # AUTH-01/02：微信登录、会话、Token、Guard
 │   │   ├── users/ families/ children/ devices/ device-pairing/
 │   │   ├── question-banks/ questions/ ai/ learning-tasks/ answers/
 │   │   └── reports/ notifications/ audit/
@@ -546,7 +614,7 @@ backend/
 │       └── report-generation/
 ├── prisma/
 │   ├── schema.prisma               # 身份/家庭 + 认证会话模型
-│   └── migrations/                 # 版本化迁移（baseline + DB-01 + AUTH-02）
+│   └── migrations/                 # 版本化迁移（baseline + DB-01 + AUTH-02；AUTH-01 无新迁移）
 ├── scripts/
 │   ├── db-reset.mjs                # 本地开发重置（内部安全校验）
 │   ├── db-test-setup.mjs           # 测试库迁移（内部安全校验）
@@ -563,16 +631,15 @@ backend/
 └── README.md
 ```
 
-`modules/auth` 已包含 AUTH-02 实现；其他业务模块目录中的 `.gitkeep` 仅用于保留空目录，不代表模块已实现。
+`modules/auth` 已包含 AUTH-01/AUTH-02 实现；其他业务模块目录中的 `.gitkeep` 仅用于保留空目录，不代表模块已实现。
 
 ## 当前阶段与未实现功能
 
-AUTH-02（GitHub Issue [#7](https://github.com/patricolour-debug/StudyOnTV-AI/issues/7)）已完成家长认证会话、Access JWT、Refresh Token 轮换/重放检测/登出、Guard 和真实 PostgreSQL 测试；**未实现微信登录接口**。以下功能**明确未实现**：
+AUTH-01（GitHub Issue [#6](https://github.com/patricolour-debug/StudyOnTV-AI/issues/6)）已完成微信登录服务端接入、AES-256-GCM 身份加密、HMAC 摘要、用户查找/创建/并发保护；AUTH-02（Issue [#7](https://github.com/patricolour-debug/StudyOnTV-AI/issues/7)）已完成家长会话与 Token 轮换。**尚未使用真实微信 AppID/AppSecret 进行联调**，测试使用 Mock Provider。以下功能**明确未实现**：
 
-- 微信登录 `POST /api/v1/auth/wechat-login`、`jscode2session`、微信 AppID/AppSecret 接入。
 - 家庭、孩子、设备注册与扫码配对、设备凭证；任何家庭/孩子业务 API。
 - 其他业务数据模型与业务表（孩子、设备、题库、任务、答题、报告等）。
-- Redis、BullMQ、refresh/logout 限流。
+- Redis、BullMQ、refresh/logout/wechat-login 应用层限流。
 - AI 出题、结构化校验、题库与题目管理。
 - 学习任务、答题、自动批改、报告与通知。
 - 微信小程序、Android 客户端、管理后台与会员支付。
@@ -592,6 +659,6 @@ AUTH-02（GitHub Issue [#7](https://github.com/patricolour-debug/StudyOnTV-AI/is
 - 仓库只提交 `.env.example`，不提交 `.env`、真实密钥、数据库账号密码或用户隐私数据。
 - `DATABASE_URL` 只从环境变量读取；日志和错误响应不回显连接串或密码。
 - 迁移与重置脚本在连接前校验环境、主机和数据库名；生产环境禁止 reset/dev 命令。
-- 日志中不得输出 access token、refresh token、Refresh Token 摘要、JWT Secret、Pepper、配对码、模型 API Key 等敏感内容；统一通过脱敏函数处理。
+- 日志中不得输出 access token、refresh token、微信登录 code、OpenID、UnionID、session_key、AppSecret、身份密文/HMAC 摘要、JWT Secret、Pepper、配对码、模型 API Key 等敏感内容；统一通过脱敏函数处理，并在业务层主动控制日志字段。
 - 家庭业务数据必须由服务端做归属与权限校验，不能依赖客户端隐藏。
 - 5xx 响应和未知异常只返回通用错误，不暴露内部实现细节。

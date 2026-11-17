@@ -22,6 +22,7 @@ import {
   DEFAULT_AUTH_REFRESH_TOKEN_TTL_DAYS,
   DEFAULT_AUTH_SESSION_TTL_DAYS,
   DEFAULT_PORT,
+  DEFAULT_WECHAT_API_TIMEOUT_MS,
   NODE_ENVIRONMENTS,
   type NodeEnv,
 } from './configuration.js';
@@ -29,10 +30,10 @@ import {
 /**
  * Environment variables validated at bootstrap.
  *
- * Only the values required to boot the HTTP server are mandatory. Credentials
- * for modules that are not implemented yet (database, Redis, WeChat, AI) may
- * stay empty and must not prevent the service from starting. When those
- * modules are enabled, their own conditional validation will be added.
+ * Only values required to boot the HTTP server are mandatory. Database and
+ * Redis credentials may stay empty in development/test. WeChat credentials may
+ * also be empty there, but actual wechat-login operations fail closed; staging
+ * and production require the complete WeChat configuration.
  */
 export class EnvironmentVariables {
   @IsIn([...NODE_ENVIRONMENTS], {
@@ -132,11 +133,55 @@ export class EnvironmentVariables {
 
   @IsOptional()
   @IsString()
+  @Length(1, 128, {
+    message: 'WECHAT_APP_ID must be between 1 and 128 characters',
+  })
+  @Matches(/^\S+$/, { message: 'WECHAT_APP_ID must not contain whitespace' })
   WECHAT_APP_ID?: string;
 
   @IsOptional()
   @IsString()
+  @Length(1, 128, {
+    message: 'WECHAT_APP_SECRET must be between 1 and 128 characters',
+  })
+  @Matches(/^\S+$/, {
+    message: 'WECHAT_APP_SECRET must not contain whitespace',
+  })
   WECHAT_APP_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{43}$/, {
+    message:
+      'WECHAT_ID_ENCRYPTION_KEY must be a base64url-encoded 32-byte key (43 characters)',
+  })
+  WECHAT_ID_ENCRYPTION_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{1,64}$/, {
+    message:
+      'WECHAT_ID_ENCRYPTION_KEY_ID must be 1-64 characters using A-Z, a-z, 0-9, "_" or "-"',
+  })
+  WECHAT_ID_ENCRYPTION_KEY_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{43}$/, {
+    message:
+      'WECHAT_ID_HASH_PEPPER must be a base64url-encoded 32-byte key (43 characters)',
+  })
+  WECHAT_ID_HASH_PEPPER?: string;
+
+  @Type(() => Number)
+  @IsInt({ message: 'WECHAT_API_TIMEOUT_MS must be an integer' })
+  @Min(1000, {
+    message: 'WECHAT_API_TIMEOUT_MS must be greater than or equal to 1000',
+  })
+  @Max(15000, {
+    message: 'WECHAT_API_TIMEOUT_MS must be less than or equal to 15000',
+  })
+  WECHAT_API_TIMEOUT_MS: number = DEFAULT_WECHAT_API_TIMEOUT_MS;
 
   @IsOptional()
   @IsString()
@@ -188,6 +233,93 @@ function formatValidationErrors(
   });
 }
 
+function decodeWechatIdentityKey(value: string, variable: string): Buffer {
+  const decoded = Buffer.from(value, 'base64url');
+  if (decoded.length !== 32) {
+    throw new EnvironmentValidationError(
+      `Invalid environment configuration:\n  - ${variable}: ${variable} must decode to exactly 32 bytes`,
+    );
+  }
+  return decoded;
+}
+
+const BASE64URL_32_BYTE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+/**
+ * Auth secrets are normally raw UTF-8 strings, but an operator may also supply
+ * a 32-byte Base64URL string. Check both representations so reusing the same
+ * key material cannot bypass separation checks.
+ */
+function decodeBase64Url32ByteKey(value: string): Buffer | undefined {
+  if (!BASE64URL_32_BYTE_PATTERN.test(value)) {
+    return undefined;
+  }
+  const decoded = Buffer.from(value, 'base64url');
+  return decoded.length === 32 ? decoded : undefined;
+}
+
+function validateWechatIdentityKeys(instance: EnvironmentVariables): void {
+  if (
+    instance.WECHAT_ID_ENCRYPTION_KEY &&
+    !instance.WECHAT_ID_ENCRYPTION_KEY_ID
+  ) {
+    throw new EnvironmentValidationError(
+      'Invalid environment configuration:\n' +
+        '  - WECHAT_ID_ENCRYPTION_KEY_ID: WECHAT_ID_ENCRYPTION_KEY_ID is required when WECHAT_ID_ENCRYPTION_KEY is set',
+    );
+  }
+
+  const keys: Array<[string, Buffer]> = [];
+  if (instance.WECHAT_ID_ENCRYPTION_KEY) {
+    keys.push([
+      'WECHAT_ID_ENCRYPTION_KEY',
+      decodeWechatIdentityKey(
+        instance.WECHAT_ID_ENCRYPTION_KEY,
+        'WECHAT_ID_ENCRYPTION_KEY',
+      ),
+    ]);
+  }
+  if (instance.WECHAT_ID_HASH_PEPPER) {
+    keys.push([
+      'WECHAT_ID_HASH_PEPPER',
+      decodeWechatIdentityKey(
+        instance.WECHAT_ID_HASH_PEPPER,
+        'WECHAT_ID_HASH_PEPPER',
+      ),
+    ]);
+  }
+
+  const [firstKey, secondKey] = keys;
+  if (firstKey && secondKey && firstKey[1].equals(secondKey[1])) {
+    throw new EnvironmentValidationError(
+      'Invalid environment configuration:\n' +
+        '  - WECHAT_ID_HASH_PEPPER: WECHAT_ID_HASH_PEPPER must be different from WECHAT_ID_ENCRYPTION_KEY',
+    );
+  }
+
+  for (const [name, key] of keys) {
+    for (const [secretName, secret] of [
+      ['JWT_ACCESS_SECRET', instance.JWT_ACCESS_SECRET],
+      ['REFRESH_TOKEN_PEPPER', instance.REFRESH_TOKEN_PEPPER],
+    ] as const) {
+      if (!secret) {
+        continue;
+      }
+
+      const decodedSecret = decodeBase64Url32ByteKey(secret);
+      if (
+        key.equals(Buffer.from(secret, 'utf8')) ||
+        (decodedSecret !== undefined && key.equals(decodedSecret))
+      ) {
+        throw new EnvironmentValidationError(
+          'Invalid environment configuration:\n' +
+            `  - ${name}: ${name} must be different from ${secretName}`,
+        );
+      }
+    }
+  }
+}
+
 /**
  * Normalizes and validates the environment configuration.
  *
@@ -223,6 +355,14 @@ export function validateEnvironment(
       optionalString(raw.AUTH_JWT_AUDIENCE) ?? DEFAULT_AUTH_JWT_AUDIENCE,
     WECHAT_APP_ID: optionalString(raw.WECHAT_APP_ID),
     WECHAT_APP_SECRET: optionalString(raw.WECHAT_APP_SECRET),
+    WECHAT_ID_ENCRYPTION_KEY: optionalString(raw.WECHAT_ID_ENCRYPTION_KEY),
+    WECHAT_ID_ENCRYPTION_KEY_ID: optionalString(
+      raw.WECHAT_ID_ENCRYPTION_KEY_ID,
+    ),
+    WECHAT_ID_HASH_PEPPER: optionalString(raw.WECHAT_ID_HASH_PEPPER),
+    WECHAT_API_TIMEOUT_MS:
+      optionalString(raw.WECHAT_API_TIMEOUT_MS) ??
+      DEFAULT_WECHAT_API_TIMEOUT_MS,
     AI_PROVIDER: optionalString(raw.AI_PROVIDER),
     AI_API_KEY: optionalString(raw.AI_API_KEY),
   };
@@ -284,6 +424,34 @@ export function validateEnvironment(
         '  - REFRESH_TOKEN_PEPPER: REFRESH_TOKEN_PEPPER must be different from JWT_ACCESS_SECRET',
     );
   }
+
+  if (
+    (instance.NODE_ENV === 'production' || instance.NODE_ENV === 'staging') &&
+    (!instance.WECHAT_APP_ID ||
+      !instance.WECHAT_APP_SECRET ||
+      !instance.WECHAT_ID_ENCRYPTION_KEY ||
+      !instance.WECHAT_ID_ENCRYPTION_KEY_ID ||
+      !instance.WECHAT_ID_HASH_PEPPER)
+  ) {
+    const missing = [
+      ['WECHAT_APP_ID', instance.WECHAT_APP_ID],
+      ['WECHAT_APP_SECRET', instance.WECHAT_APP_SECRET],
+      ['WECHAT_ID_ENCRYPTION_KEY', instance.WECHAT_ID_ENCRYPTION_KEY],
+      ['WECHAT_ID_ENCRYPTION_KEY_ID', instance.WECHAT_ID_ENCRYPTION_KEY_ID],
+      ['WECHAT_ID_HASH_PEPPER', instance.WECHAT_ID_HASH_PEPPER],
+    ]
+      .filter(([, value]) => !value)
+      .map(
+        ([name]) =>
+          `  - ${name}: ${name} is required when NODE_ENV is ${instance.NODE_ENV}`,
+      );
+
+    throw new EnvironmentValidationError(
+      `Invalid environment configuration:\n${missing.join('\n')}`,
+    );
+  }
+
+  validateWechatIdentityKeys(instance);
 
   return instance;
 }

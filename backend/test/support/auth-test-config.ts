@@ -11,6 +11,18 @@ export const TEST_AUTH_ACCESS_TOKEN_TTL_SECONDS = 600;
 export const TEST_AUTH_REFRESH_TOKEN_TTL_DAYS = 30;
 export const TEST_AUTH_SESSION_TTL_DAYS = 30;
 
+/** WeChat test-only values; no real credentials are used in tests. */
+export const TEST_WECHAT_APP_ID = 'wx-test-app-id';
+export const TEST_WECHAT_APP_SECRET = 'test-only-wechat-app-secret';
+export const TEST_WECHAT_ENCRYPTION_KEY =
+  'AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE';
+export const TEST_WECHAT_ENCRYPTION_KEY_ID = 'test-key-1';
+export const TEST_WECHAT_ID_HASH_PEPPER =
+  'AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI';
+export const TEST_WECHAT_ALTERNATE_ENCRYPTION_KEY =
+  'AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM';
+export const TEST_WECHAT_API_TIMEOUT_MS = 5000;
+
 /**
  * Applies deterministic test-only auth configuration to process.env. Setup
  * files call this before application modules read configuration.
@@ -27,6 +39,12 @@ export function applyTestAuthEnv(): void {
     TEST_AUTH_REFRESH_TOKEN_TTL_DAYS,
   );
   process.env.AUTH_SESSION_TTL_DAYS = String(TEST_AUTH_SESSION_TTL_DAYS);
+  process.env.WECHAT_APP_ID = TEST_WECHAT_APP_ID;
+  process.env.WECHAT_APP_SECRET = TEST_WECHAT_APP_SECRET;
+  process.env.WECHAT_ID_ENCRYPTION_KEY = TEST_WECHAT_ENCRYPTION_KEY;
+  process.env.WECHAT_ID_ENCRYPTION_KEY_ID = TEST_WECHAT_ENCRYPTION_KEY_ID;
+  process.env.WECHAT_ID_HASH_PEPPER = TEST_WECHAT_ID_HASH_PEPPER;
+  process.env.WECHAT_API_TIMEOUT_MS = String(TEST_WECHAT_API_TIMEOUT_MS);
 }
 
 export interface AuthConfigOverrides {
@@ -37,6 +55,12 @@ export interface AuthConfigOverrides {
   authSessionTtlDays?: number;
   authJwtIssuer?: string;
   authJwtAudience?: string;
+  wechatAppId?: string | undefined;
+  wechatAppSecret?: string | undefined;
+  wechatIdentityEncryptionKey?: string | undefined;
+  wechatIdentityEncryptionKeyId?: string | undefined;
+  wechatIdHashPepper?: string | undefined;
+  wechatApiTimeoutMs?: number;
 }
 
 /** Minimal AppConfigService stub for service-level unit tests. */
@@ -51,6 +75,12 @@ export function createAuthConfig(
     authSessionTtlDays: TEST_AUTH_SESSION_TTL_DAYS,
     authJwtIssuer: TEST_AUTH_JWT_ISSUER,
     authJwtAudience: TEST_AUTH_JWT_AUDIENCE,
+    wechatAppId: TEST_WECHAT_APP_ID,
+    wechatAppSecret: TEST_WECHAT_APP_SECRET,
+    wechatIdentityEncryptionKey: TEST_WECHAT_ENCRYPTION_KEY,
+    wechatIdentityEncryptionKeyId: TEST_WECHAT_ENCRYPTION_KEY_ID,
+    wechatIdHashPepper: TEST_WECHAT_ID_HASH_PEPPER,
+    wechatApiTimeoutMs: TEST_WECHAT_API_TIMEOUT_MS,
     ...overrides,
   } as unknown as AppConfigService;
 }
