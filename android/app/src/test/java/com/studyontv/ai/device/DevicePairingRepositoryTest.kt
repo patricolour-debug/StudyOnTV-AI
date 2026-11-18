@@ -1,0 +1,85 @@
+package com.studyontv.ai.device
+
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DevicePairingRepositoryTest {
+    @Test
+    fun initializesAndExchangesOnceThenSavesCredentialsAtomically() = runTest {
+        val keyProvider = FakeKeyProvider()
+        val store = InMemoryCredentialStore()
+        val api = FakeDeviceApi()
+        val machine = DeviceStateMachine()
+        val repository = DevicePairingRepository(keyProvider, store, api, machine)
+
+        val session = repository.startPairing("TV", "tv", "Model", "0.1.0")
+        assertEquals(DeviceState.WAITING_FOR_CONFIRMATION, machine.state.value)
+        assertEquals(FakeDeviceApi.PAIRING_ID, session.pairingId)
+        assertEquals("pairing-code", session.pairingCode)
+
+        val credentials = repository.exchange(session)
+
+        assertEquals(DeviceState.CONNECTED, machine.state.value)
+        assertEquals(FakeDeviceApi.DEVICE_ID, credentials.deviceId)
+        assertNotNull(store.value)
+        assertEquals(1, api.exchangeCalls)
+        assertEquals(
+            PairingSignature.build(
+                FakeDeviceApi.DEVICE_ID,
+                FakeDeviceApi.PAIRING_ID,
+                "challenge",
+                FakeDeviceApi.EXPIRES_AT,
+            ),
+            keyProvider.lastPayload,
+        )
+        assertEquals(1, store.saveCount)
+
+        val second = runCatching { repository.exchange(session) }.exceptionOrNull()
+        assertTrue(second is IllegalStateException)
+    }
+
+    @Test
+    fun saveFailureNeverEntersConnectedAndClearsStoredCredentials() = runTest {
+        val keyProvider = FakeKeyProvider()
+        val store = InMemoryCredentialStore().apply { failSave = true }
+        val api = FakeDeviceApi()
+        val machine = DeviceStateMachine()
+        val repository = DevicePairingRepository(keyProvider, store, api, machine)
+
+        val session = repository.startPairing("TV", "tv", null, "0.1.0")
+        val error = runCatching { repository.exchange(session) }.exceptionOrNull()
+
+        assertTrue(error is IllegalStateException)
+        assertEquals(DeviceState.NEEDS_REPAIRING, machine.state.value)
+        assertNull(store.value)
+        assertEquals(1, api.exchangeCalls)
+    }
+
+    @Test
+    fun restoreRequiresMatchingKeystoreIdentity() {
+        val keyProvider = FakeKeyProvider().apply { keyPresent = false }
+        val store = InMemoryCredentialStore(credentials())
+        val machine = DeviceStateMachine()
+        val repository = DevicePairingRepository(keyProvider, store, FakeDeviceApi(), machine)
+
+        assertNull(repository.restore())
+        assertNull(store.value)
+        assertEquals(DeviceState.NEEDS_REPAIRING, machine.state.value)
+    }
+
+    @Test
+    fun restoreUsesExistingIdentityWhenFingerprintMatches() {
+        val keyProvider = FakeKeyProvider()
+        val stored = credentials().copy(keyFingerprint = keyProvider.publicJwk().fingerprint())
+        val store = InMemoryCredentialStore(stored)
+        val machine = DeviceStateMachine()
+        val repository = DevicePairingRepository(keyProvider, store, FakeDeviceApi(), machine)
+
+        assertEquals(stored, repository.restore())
+        assertEquals(DeviceState.CONNECTED, machine.state.value)
+    }
+}
