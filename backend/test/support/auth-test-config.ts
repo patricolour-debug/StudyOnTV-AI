@@ -23,6 +23,19 @@ export const TEST_WECHAT_ALTERNATE_ENCRYPTION_KEY =
   'AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM';
 export const TEST_WECHAT_API_TIMEOUT_MS = 5000;
 
+/** Device test-only values; no production credentials. */
+export const TEST_DEVICE_ACCESS_TOKEN_SECRET =
+  'test-only-device-access-token-secret-0123456789abcdef';
+export const TEST_DEVICE_REFRESH_TOKEN_PEPPER =
+  'test-only-device-refresh-token-pepper-0123456789abcdef';
+export const TEST_DEVICE_ACCESS_TOKEN_TTL_SECONDS = 600;
+export const TEST_DEVICE_REFRESH_TOKEN_TTL_DAYS = 30;
+export const TEST_DEVICE_PAIRING_TTL_MINUTES = 5;
+export const TEST_DEVICE_ONLINE_THRESHOLD_SECONDS = 180;
+export const TEST_DEVICE_PAIRING_MAX_ATTEMPTS = 10;
+export const TEST_DEVICE_JWT_ISSUER = 'studyontv-ai-test';
+export const TEST_DEVICE_JWT_AUDIENCE = 'studyontv-device-test';
+
 /**
  * Applies deterministic test-only auth configuration to process.env. Setup
  * files call this before application modules read configuration.
@@ -45,6 +58,25 @@ export function applyTestAuthEnv(): void {
   process.env.WECHAT_ID_ENCRYPTION_KEY_ID = TEST_WECHAT_ENCRYPTION_KEY_ID;
   process.env.WECHAT_ID_HASH_PEPPER = TEST_WECHAT_ID_HASH_PEPPER;
   process.env.WECHAT_API_TIMEOUT_MS = String(TEST_WECHAT_API_TIMEOUT_MS);
+  process.env.DEVICE_ACCESS_TOKEN_SECRET = TEST_DEVICE_ACCESS_TOKEN_SECRET;
+  process.env.DEVICE_REFRESH_TOKEN_PEPPER = TEST_DEVICE_REFRESH_TOKEN_PEPPER;
+  process.env.DEVICE_ACCESS_TOKEN_TTL_SECONDS = String(
+    TEST_DEVICE_ACCESS_TOKEN_TTL_SECONDS,
+  );
+  process.env.DEVICE_REFRESH_TOKEN_TTL_DAYS = String(
+    TEST_DEVICE_REFRESH_TOKEN_TTL_DAYS,
+  );
+  process.env.DEVICE_PAIRING_TTL_MINUTES = String(
+    TEST_DEVICE_PAIRING_TTL_MINUTES,
+  );
+  process.env.DEVICE_ONLINE_THRESHOLD_SECONDS = String(
+    TEST_DEVICE_ONLINE_THRESHOLD_SECONDS,
+  );
+  process.env.DEVICE_PAIRING_MAX_ATTEMPTS = String(
+    TEST_DEVICE_PAIRING_MAX_ATTEMPTS,
+  );
+  process.env.DEVICE_JWT_ISSUER = TEST_DEVICE_JWT_ISSUER;
+  process.env.DEVICE_JWT_AUDIENCE = TEST_DEVICE_JWT_AUDIENCE;
 }
 
 export interface AuthConfigOverrides {
@@ -61,6 +93,15 @@ export interface AuthConfigOverrides {
   wechatIdentityEncryptionKeyId?: string | undefined;
   wechatIdHashPepper?: string | undefined;
   wechatApiTimeoutMs?: number;
+  deviceAccessTokenSecret?: string | undefined;
+  deviceRefreshTokenPepper?: string | undefined;
+  deviceAccessTokenTtlSeconds?: number;
+  deviceRefreshTokenTtlDays?: number;
+  devicePairingTtlMinutes?: number;
+  deviceOnlineThresholdSeconds?: number;
+  devicePairingMaxAttempts?: number;
+  deviceJwtIssuer?: string;
+  deviceJwtAudience?: string;
 }
 
 /** Minimal AppConfigService stub for service-level unit tests. */
@@ -81,6 +122,15 @@ export function createAuthConfig(
     wechatIdentityEncryptionKeyId: TEST_WECHAT_ENCRYPTION_KEY_ID,
     wechatIdHashPepper: TEST_WECHAT_ID_HASH_PEPPER,
     wechatApiTimeoutMs: TEST_WECHAT_API_TIMEOUT_MS,
+    deviceAccessTokenSecret: TEST_DEVICE_ACCESS_TOKEN_SECRET,
+    deviceRefreshTokenPepper: TEST_DEVICE_REFRESH_TOKEN_PEPPER,
+    deviceAccessTokenTtlSeconds: TEST_DEVICE_ACCESS_TOKEN_TTL_SECONDS,
+    deviceRefreshTokenTtlDays: TEST_DEVICE_REFRESH_TOKEN_TTL_DAYS,
+    devicePairingTtlMinutes: TEST_DEVICE_PAIRING_TTL_MINUTES,
+    deviceOnlineThresholdSeconds: TEST_DEVICE_ONLINE_THRESHOLD_SECONDS,
+    devicePairingMaxAttempts: TEST_DEVICE_PAIRING_MAX_ATTEMPTS,
+    deviceJwtIssuer: TEST_DEVICE_JWT_ISSUER,
+    deviceJwtAudience: TEST_DEVICE_JWT_AUDIENCE,
     ...overrides,
   } as unknown as AppConfigService;
 }

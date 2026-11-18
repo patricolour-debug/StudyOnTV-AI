@@ -395,3 +395,54 @@
 - **只按 childId 查询**：无法防止跨家庭 IDOR。
 - **允许 viewer 创建/更新**：违反 owner/parent/manage_content 角色基线。
 - **收集更多儿童资料**：违反最小化原则。
+
+## ADR-013：Android 设备身份、三阶段配对与凭证生命周期
+
+- 状态：已决定（DEV-01）
+- 决策：设备使用独立身份体系；采用「初始化配对 → 家长确认 → 设备 P-256 签名交换」三阶段；设备 Access Token 与家长 Token 完全分离；配对码只存 SHA-256 摘要；设备 Refresh Token 只存独立 Pepper 的 HMAC 摘要；解绑采用撤销而非物理删除。
+
+### 数据模型
+
+- `devices`：family_id 可空（pending_pairing 时为空），交换成功后写入；display_name/device_type/platform/model/app_version/public_key/status/last_seen_at/paired_at/revoked_at。
+- `device_pairings`：pairing_code_hash 唯一、challenge、status、expires_at、confirmed_family_id/confirmed_by_user_id/confirmed_at、exchanged_at、attempt_count。
+- `device_credentials`：token_hash 唯一、status、expires_at、used_at/revoked_at、replaced_by_credential_id 自关联。
+- 不收集 IMEI、MAC、Android ID、序列号；只保存 P-256 公钥 JWK。
+- 所有外键 `RESTRICT/CASCADE`；不物理删除设备历史。
+
+### 三阶段配对
+
+1. 初始化：创建设备 pending_pairing + 配对 pending；配对码 256-bit CSPRNG，返回原文一次，数据库只存 SHA-256；challenge 256-bit；默认 5 分钟。
+2. 家长确认：ParentAuthGuard + FamilyAccessGuard + `family:manage_content`；条件 UPDATE pending → confirmed，保存家庭/家长/时间；同一配对只能确认一次，不能绑定两个家庭。
+3. 交换：设备用私钥对 `studyontv-device-pairing:v1` + device_id + pairing_id + challenge + expires_at 做 P-256 ECDSA/SHA-256（DER）签名；后端验证公钥签名；事务内 confirmed→exchanged、设备→active+family_id、创建凭证；并发最多一个成功。
+
+### 设备凭证
+
+- Device Access Token：独立 `DEVICE_ACCESS_TOKEN_SECRET`、issuer、audience；HS256；typ=device_access；sub=device_id；cid=credential_id；默认 10 分钟。
+- Device Refresh Token：32 字节 CSPRNG Base64URL；独立 `DEVICE_REFRESH_TOKEN_PEPPER` 的 HMAC-SHA256；默认 30 天。
+- DeviceAuthGuard 每次请求验证 JWT 后查询设备 active、家庭 active、凭证 active/未过期；解绑或轮换后旧 Access Token 立即失效。
+- Refresh 原子轮换；旧 token 重放撤销该设备全部 active 凭证。
+- 设备凭证与家长 JWT/Refresh 完全分离，互不通用。
+
+### 状态机与解绑
+
+- 设备：pending_pairing → active → revoked；revoked 不允许恢复 active。
+- 配对：pending → confirmed → exchanged；过期/取消不可交换；已 exchanged 不因解绑回退。
+- 解绑：设备 id + family_id 同时匹配；事务内设备 revoked、active 凭证 revoked、pending/confirmed 配对 cancelled；重复解绑幂等。
+- 在线状态由 last_seen_at 动态计算（默认 180 秒），不是生命周期状态。
+
+### 安全与限制
+
+- 配对码、challenge、签名、Token 原文不写日志。
+- 初始化按 IP、心跳按设备做进程内频率限制；单实例实现，未来多实例应迁移到共享限流。
+- 交换失败签名原子递增 attempt_count（默认上限 10）。
+- 设备列表只返回家庭设备，不返回公钥/Token/摘要；跨家庭统一 404。
+- 本阶段不实现设备任务分发、题目同步、远程命令、WebSocket/MQTT、Redis/BullMQ。
+
+### 放弃方案
+
+- 复用家长 JWT/Refresh 密钥：无法独立撤销设备、违反最小权限。
+- 二维码携带永久凭证：泄露即长期风险。
+- 明文/普通摘要保存配对码或 Refresh Token：违反最小泄露。
+- 应用层先查后改消费配对码：并发下可签发多套凭证，必须条件更新。
+- 用设备 ID 作为客户端输入身份：可伪造，设备身份必须来自验证后的 Token。
+- 物理删除设备：破坏历史与审计，采用 revoked。

@@ -1,17 +1,17 @@
 # 数据库设计
 
-> 状态：BE-03 已建立 PostgreSQL 与迁移基础设施；DB-01 已实现 `users`、`families`、`family_members`；AUTH-01/02 已实现认证与身份保护；FAM-01 已实现家庭创建与访问授权；CHILD-01 已实现 `children` 孩子档案 CRUD。设备等业务表仍由后续 Issue 实现。
+> 状态：BE-03 已建立 PostgreSQL 与迁移基础设施；DB-01 已实现 `users`、`families`、`family_members`；AUTH-01/02、FAM-01、CHILD-01 已实现；DEV-01 已实现 `devices`、`device_pairings`、`device_credentials`。学习任务、题库、答题、报告等业务表仍由后续 Issue 实现。
 
 ## 技术选型
 
 - 数据库：PostgreSQL 17（本地开发使用 `postgres:17-alpine`）。
 - ORM / 迁移工具：Prisma 7.10.1（`prisma-client` 生成器 + `@prisma/adapter-pg` + `pg`）。
 - schema 与 migrations 统一由 Prisma 管理，不引入第二个 ORM，不使用 schema 自动同步替代正式迁移。
-- 决策记录见 `docs/decisions.md` ADR-007（ORM/迁移）、ADR-008（身份与家庭模型）、ADR-009（认证 Token 与会话）、ADR-010（微信登录与身份保护）、ADR-011（家庭访问与当前家庭选择）与 ADR-012（儿童档案最小化与软停用）。
+- 决策记录见 `docs/decisions.md` ADR-007（ORM/迁移）、ADR-008（身份与家庭模型）、ADR-009（认证 Token 与会话）、ADR-010（微信登录与身份保护）、ADR-011（家庭访问与当前家庭选择）、ADR-012（儿童档案最小化与软停用）与 ADR-013（设备身份与三阶段配对）。
 
 ## 当前 schema 状态
 
-- 已实现表：`users`、`families`、`family_members`、`children`、`auth_sessions`、`refresh_tokens`、`auth_security_events`。
+- 已实现表：`users`、`families`、`family_members`、`children`、`devices`、`device_pairings`、`device_credentials`、`auth_sessions`、`refresh_tokens`、`auth_security_events`。
 - **AUTH-01 未新增 schema 或 migration**：直接使用 DB-01 已定义的 `users` 身份字段。
 - **FAM-01 未新增 schema 或 migration**：直接使用已有 `families` / `family_members` 字段、唯一约束和索引；没有 `current_family_id` 字段。
 - 迁移：
@@ -19,7 +19,8 @@
   - `20261111073927_add_user_family_membership_models`：创建身份/家庭三张表、4 个枚举、索引与外键。
   - `20261117083605_add_auth_sessions_refresh_tokens`：创建认证会话、Refresh Token 与安全事件三张表、2 个枚举、索引与外键。
   - `20261117134444_add_child_profiles`：创建 `children` 表、`child_grade` / `child_status` 枚举、索引与外键。
-- 尚未创建：`devices`、`device_pairings`、`device_credentials`、`question_banks`、`questions`、`ai_generation_jobs`、`learning_tasks`、`task_questions`、`task_devices`、`answer_records`、`wrong_questions`、`audit_logs`。
+  - `20261117143850_add_device_management`：创建设备、配对、设备凭证三张表、4 个枚举、索引与外键。
+- 尚未创建：`question_banks`、`questions`、`ai_generation_jobs`、`learning_tasks`、`task_questions`、`task_devices`、`answer_records`、`wrong_questions`、`audit_logs`。
 - 迁移历史通过 `npm run db:migrate:status` 查询。
 
 ## 连接配置
@@ -68,6 +69,11 @@ erDiagram
   USERS ||--o{ FAMILY_MEMBERS : joins
   FAMILIES ||--o{ FAMILY_MEMBERS : has
   FAMILIES ||--o{ CHILDREN : has
+  FAMILIES ||--o{ DEVICES : owns
+  DEVICES ||--o{ DEVICE_PAIRINGS : pairs
+  DEVICES ||--o{ DEVICE_CREDENTIALS : authenticates
+  FAMILIES ||--o{ DEVICE_PAIRINGS : confirms
+  USERS ||--o{ DEVICE_PAIRINGS : confirms
   USERS ||--o{ AUTH_SESSIONS : owns
   AUTH_SESSIONS ||--o{ REFRESH_TOKENS : issues
   AUTH_SESSIONS ||--o{ AUTH_SECURITY_EVENTS : audits
@@ -109,6 +115,38 @@ erDiagram
     child_status status
     timestamptz created_at
     timestamptz updated_at
+  }
+  DEVICES {
+    uuid id PK
+    uuid family_id FK
+    varchar display_name
+    device_type device_type
+    varchar platform
+    varchar app_version
+    jsonb public_key
+    device_status status
+    timestamptz last_seen_at
+    timestamptz paired_at
+    timestamptz revoked_at
+  }
+  DEVICE_PAIRINGS {
+    uuid id PK
+    uuid device_id FK
+    varchar pairing_code_hash UK
+    varchar challenge
+    device_pairing_status status
+    timestamptz expires_at
+    uuid confirmed_family_id FK
+    uuid confirmed_by_user_id FK
+    int attempt_count
+  }
+  DEVICE_CREDENTIALS {
+    uuid id PK
+    uuid device_id FK
+    varchar token_hash UK
+    device_credential_status status
+    timestamptz expires_at
+    uuid replaced_by_credential_id FK
   }
   AUTH_SESSIONS {
     uuid id PK
@@ -194,6 +232,55 @@ erDiagram
 
 隐私边界：本表只保存昵称、年级、状态和系统时间；不保存生日、性别、身份证号、学校、地址等敏感儿童信息。
 
+### devices
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `uuid` | 否 | 无（Prisma UUIDv7） | 设备主键 |
+| `family_id` | `uuid` | 是 | 无 | 配对成功后写入的家庭；初始 pending 为空 |
+| `display_name` | `varchar(100)` | 否 | 无 | 设备显示名称 |
+| `device_type` | `device_type` | 否 | `unknown` | tv/mobile/tablet/unknown |
+| `platform` | `varchar(20)` | 否 | `android` | 平台，当前仅 android |
+| `model` | `varchar(100)` | 是 | 无 | 可选设备型号 |
+| `app_version` | `varchar(50)` | 否 | 无 | Android 客户端版本 |
+| `public_key` | `jsonb` | 否 | 无 | P-256 公钥 JWK（EC / P-256 / x / y） |
+| `status` | `device_status` | 否 | `pending_pairing` | pending_pairing/active/revoked |
+| `last_seen_at` | `timestamptz(3)` | 是 | 无 | 最近心跳；在线状态由此动态计算 |
+| `paired_at` | `timestamptz(3)` | 是 | 无 | 凭证交换完成时间 |
+| `revoked_at` | `timestamptz(3)` | 是 | 无 | 解绑时间 |
+| `created_at` / `updated_at` | `timestamptz(3)` | 否 | 自动 | 系统时间 |
+
+### device_pairings
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `uuid` | 否 | 无（UUIDv7） | 配对记录主键 |
+| `device_id` | `uuid` | 否 | 无 | 外键 → devices |
+| `pairing_code_hash` | `varchar(64)` | 否 | 无 | 配对码 SHA-256 摘要，唯一；不存原文 |
+| `challenge` | `varchar(128)` | 否 | 无 | 服务端随机挑战，用于签名绑定 |
+| `status` | `device_pairing_status` | 否 | `pending` | pending/confirmed/exchanged/expired/cancelled |
+| `expires_at` | `timestamptz(3)` | 否 | 无 | 配对码过期时间 |
+| `confirmed_family_id` | `uuid` | 是 | 无 | 家长确认的家庭 |
+| `confirmed_by_user_id` | `uuid` | 是 | 无 | 确认家长 |
+| `confirmed_at` | `timestamptz(3)` | 是 | 无 | 确认时间 |
+| `exchanged_at` | `timestamptz(3)` | 是 | 无 | 设备凭证交换时间 |
+| `attempt_count` | `int` | 否 | `0` | 失败尝试次数，原子递增 |
+| `created_at` | `timestamptz(3)` | 否 | `CURRENT_TIMESTAMP` | 创建时间 |
+
+### device_credentials
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `uuid` | 否 | 无（UUIDv7） | 凭证主键 |
+| `device_id` | `uuid` | 否 | 无 | 外键 → devices |
+| `token_hash` | `varchar(128)` | 否 | 无 | Device Refresh Token HMAC-SHA256 摘要，唯一 |
+| `status` | `device_credential_status` | 否 | `active` | active/rotated/revoked |
+| `expires_at` | `timestamptz(3)` | 否 | 无 | Refresh Token 过期时间 |
+| `used_at` | `timestamptz(3)` | 是 | 无 | 轮换消费时间 |
+| `revoked_at` | `timestamptz(3)` | 是 | 无 | 撤销时间 |
+| `replaced_by_credential_id` | `uuid` | 是 | 无 | 轮换后的新凭证 |
+| `created_at` | `timestamptz(3)` | 否 | `CURRENT_TIMESTAMP` | 创建时间 |
+
 ### auth_sessions
 
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
@@ -249,6 +336,10 @@ erDiagram
 | `refresh_token_status` | `active` / `rotated` / `revoked` | 当前有效 / 已轮换消费 / 已撤销（轮换与撤销均保留记录） |
 | `child_grade` | `preschool` / `primary_1`–`primary_6` / `junior_1`–`junior_3` / `senior_1`–`senior_3` / `other` | 学龄前至高中及“其他”稳定年级值 |
 | `child_status` | `active` / `inactive` | 档案可用 / 已停用（保留历史关联，不物理删除） |
+| `device_type` | `tv` / `mobile` / `tablet` / `unknown` | 设备形态 |
+| `device_status` | `pending_pairing` / `active` / `revoked` | 设备生命周期；在线状态不写入此字段 |
+| `device_pairing_status` | `pending` / `confirmed` / `exchanged` / `expired` / `cancelled` | 配对状态 |
+| `device_credential_status` | `active` / `rotated` / `revoked` | 设备 Refresh Token 状态 |
 
 角色语义：
 
@@ -272,6 +363,14 @@ erDiagram
 | `family_members` | 唯一 | `UNIQUE (family_id, user_id)` → `family_members_family_id_user_id_key` |
 | `children` | 主键 | `PRIMARY KEY (id)` |
 | `children` | 外键 | `family_id → families(id)`，`ON DELETE RESTRICT ON UPDATE CASCADE` |
+| `devices` | 主键 | `PRIMARY KEY (id)` |
+| `devices` | 外键 | `family_id → families(id)`，`ON DELETE RESTRICT ON UPDATE CASCADE` |
+| `device_pairings` | 主键 | `PRIMARY KEY (id)` |
+| `device_pairings` | 外键 | `device_id → devices(id)`、`confirmed_family_id → families(id)`、`confirmed_by_user_id → users(id)`，均为 `RESTRICT/CASCADE` |
+| `device_pairings` | 唯一 | `UNIQUE (pairing_code_hash)` |
+| `device_credentials` | 主键 | `PRIMARY KEY (id)` |
+| `device_credentials` | 外键 | `device_id → devices(id)`、`replaced_by_credential_id → device_credentials(id)`，均为 `RESTRICT/CASCADE` |
+| `device_credentials` | 唯一 | `UNIQUE (token_hash)` |
 | `auth_sessions` | 主键 | `PRIMARY KEY (id)` |
 | `auth_sessions` | 外键 | `user_id → users(id)`，`ON DELETE RESTRICT ON UPDATE CASCADE` |
 | `refresh_tokens` | 主键 | `PRIMARY KEY (id)` |
@@ -295,6 +394,14 @@ erDiagram
 | `family_members_family_id_status_idx` | family_members | `(family_id, status)` | 查询某家庭的有效成员 |
 | `family_members_user_id_status_idx` | family_members | `(user_id, status)` | 查询某用户的有效家庭 |
 | `children_family_id_status_idx` | children | `(family_id, status)` | 查询某家庭 active/inactive 孩子 |
+| `devices_family_id_status_idx` | devices | `(family_id, status)` | 查询家庭设备/状态 |
+| `devices_status_last_seen_at_idx` | devices | `(status, last_seen_at)` | 在线状态/运维查询 |
+| `device_pairings_device_id_idx` | device_pairings | `device_id` | 设备配对历史 |
+| `device_pairings_status_expires_at_idx` | device_pairings | `(status, expires_at)` | 清理/过期查询 |
+| `device_pairings_confirmed_family_id_idx` | device_pairings | `confirmed_family_id` | 家庭配对审计 |
+| `device_credentials_device_id_idx` | device_credentials | `device_id` | 查询设备全部凭证 |
+| `device_credentials_device_id_status_idx` | device_credentials | `(device_id, status)` | 撤销/轮换 |
+| `device_credentials_expires_at_idx` | device_credentials | `expires_at` | 过期清理 |
 | `auth_sessions_user_id_idx` | auth_sessions | `user_id` | 查询用户的会话并支撑外键 |
 | `auth_sessions_status_expires_at_idx` | auth_sessions | `(status, expires_at)` | 扫描/清理有效或过期会话 |
 | `refresh_tokens_token_hash_key` | refresh_tokens | `token_hash`（唯一） | 刷新时定位 Token；摘要全局唯一 |
@@ -315,6 +422,7 @@ erDiagram
 5. 物理删除用户前必须处理其创建的家庭和成员关系；产品层默认不提供物理删除，改用停用与数据保留/匿名化流程。
 6. 后续引用 `families.id` 的业务表（设备、题库、任务等）同样必须使用 `RESTRICT`/`NO ACTION`，禁止对家庭数据做级联物理删除。
 7. **孩子档案采用软停用**：`children.status = inactive` 保留行，供历史任务/答题/报告关联；本任务不提供物理删除。删除仍被 `children` 引用的家庭会被数据库拒绝。
+8. **设备采用撤销而非物理删除**：`devices.status=revoked`，凭证标记 revoked，配对未完成记录 cancelled；历史保留。删除仍被设备/配对/凭证引用的家庭或设备会被数据库拒绝。
 7. **认证记录不物理删除**：`auth_sessions`、`refresh_tokens`、`auth_security_events` 通过状态和保留策略处理；外键全部 `RESTRICT`，避免误删用户或会话时丢失安全审计证据。
 8. 会话撤销时更新 `status = revoked` 并将该会话下所有 `active` Refresh Token 标记为 `revoked`；登出和重放检测均不删除历史记录。
 
@@ -381,6 +489,16 @@ erDiagram
 - 所有读取和更新查询必须同时包含 `id` 与 `family_id`，禁止只按 child id 查询。
 - 本任务不提供 DELETE 接口；儿童档案不物理删除。
 
+## 设备与配对生命周期（DEV-01）
+
+- 设备初始化：创建设备（pending_pairing，family_id 为空）和配对记录（pending），配对码 256-bit 随机、数据库只存 SHA-256 摘要，默认 5 分钟有效。
+- 家长确认：FamilyAccessGuard 校验家庭/成员/`family:manage_content`；条件 UPDATE 将 pending → confirmed，保存 confirmedFamilyId/confirmedByUserId/confirmedAt，防止同一配对绑定两个家庭。
+- 设备交换：设备使用私钥对 `device_id + pairing_id + challenge + expires_at` 签名；后端用存储的 P-256 公钥验证。事务内条件消费 confirmed → exchanged、设备 pending_pairing → active 并写入 family_id/paired_at，创建设备凭证。
+- 设备认证：独立 device JWT（typ=device_access，sub=device_id，cid=credential_id），Guard 同时校验设备 active、家庭 active、凭证 active/未过期。
+- Refresh Token：独立 Pepper 的 HMAC 摘要；原子轮换；旧凭证重放撤销该设备的 active 凭证体系。
+- 解绑：设备 id + family_id 同时匹配；设备 revoked、active 凭证 revoked、未完成配对 cancelled；旧 Access/Refresh Token 立即失效。
+- 在线状态由 `last_seen_at` + `DEVICE_ONLINE_THRESHOLD_SECONDS` 动态计算，不写入设备生命周期状态。
+
 ## 已实现与未来规划边界
 
 | 范围 | 表 | 状态 |
@@ -390,7 +508,7 @@ erDiagram
 | 微信身份登录 | 现有 `users` 身份字段 | ✅ AUTH-01 已实现（无新表） |
 | 家长认证会话 | `auth_sessions`、`refresh_tokens`、`auth_security_events` | ✅ AUTH-02 已实现 |
 | 孩子档案 | `children` | ✅ CHILD-01 已实现 |
-| 设备与配对 | `devices`、`device_pairings`、`device_credentials` | 后续 Issue |
+| 设备与配对 | `devices`、`device_pairings`、`device_credentials` | ✅ DEV-01 已实现 |
 | 题库与 AI | `question_banks`、`questions`、`ai_generation_jobs` | 后续 Issue |
 | 学习任务与答题 | `learning_tasks`、`task_questions`、`task_devices`、`answer_records`、`wrong_questions` | 后续 Issue |
 | 审计与模型配置 | `audit_logs`、`model_configs` | 后续 Issue |

@@ -196,8 +196,8 @@ backend/src/
 | users | 用户基本资料与账号状态 |
 | families | 家庭创建、成员关系、家庭上下文（FAM-01 已实现创建/查询/授权基础，成员管理未实现） |
 | children | 家庭内孩子档案 CRUD、年级与软停用（CHILD-01 已实现；监护关系由家庭成员授权） |
-| devices | 设备注册、状态、心跳、解绑、凭证轮换 |
-| device-pairing | 一次性配对码创建、确认、消费 |
+| devices | 设备注册、状态、心跳、解绑、设备凭证与设备认证（DEV-01 已实现） |
+| device-pairing | 一次性配对码创建、家长确认、P-256 签名交换（DEV-01 已实现） |
 | questions/question-banks | 题目与题库的生命周期 |
 | ai | 生成任务、模型适配、校验、审核状态 |
 | learning-tasks | 任务创建、发布、快照、分发与状态 |
@@ -433,6 +433,46 @@ ParentAuthGuard
 - 详情和更新的数据库条件同时包含 `child.id` + `child.familyId`；跨家庭统一 404。
 - 无 DELETE 接口；停用通过 `PATCH status=inactive`。
 
+### 4.8 Android 设备注册、配对与设备认证（DEV-01 已实现）
+
+**模型与状态**
+
+- `devices`：pending_pairing → active → revoked；family_id 在交换成功时写入；在线状态由 last_seen_at 动态计算。
+- `device_pairings`：pending → confirmed → exchanged；超时/未完成可 cancelled/expired；pairing_code_hash 唯一且不存原文。
+- `device_credentials`：active → rotated/revoked；token_hash 为独立 Pepper 的 HMAC 摘要；自关联 replaced_by_credential_id。
+- 所有外键 `RESTRICT/CASCADE`，不物理删除设备历史。
+
+**三阶段配对**
+
+```text
+设备 POST /devices/pairing/init
+  → 设备 pending_pairing + 配对 pending
+  → 返回 device_id/pairing_id/one-time pairing_code/challenge/expires_at
+家长 POST /devices/pairing/confirm?family_id
+  → ParentAuthGuard + FamilyAccessGuard + family:manage_content
+  → 条件 UPDATE pending → confirmed（family/user/time）
+设备 POST /devices/pairing/exchange
+  → 校验 confirmed/未过期/设备 pending/家庭 active
+  → 用设备 P-256 公钥验签（绑定 device_id+pairing_id+challenge+expires_at）
+  → 事务：confirmed→exchanged、设备→active+family_id、创建 DeviceCredential
+  → 返回 Device Access JWT + opaque Refresh Token
+```
+
+**设备认证**
+
+- 独立 `DEVICE_ACCESS_TOKEN_SECRET` / issuer / audience；typ=device_access，sub=device_id，cid=credential_id；默认 10 分钟。
+- DeviceAuthGuard 验证 JWT 后查询 device active、family active、credential active/未过期；解绑或轮换后旧 Access Token 立即失效。
+- 家长 Access Token 与设备 Access Token 互不通用。
+- Device Refresh Token 独立 `DEVICE_REFRESH_TOKEN_PEPPER`；原子轮换，旧 token 重放撤销该设备 active 凭证体系。
+
+**API 与安全**
+
+- 家长设备列表/解绑：ParentAuthGuard + FamilyAccessGuard + family:read/manage_content。
+- 设备心跳/refresh：DeviceAuthGuard / 独立 refresh，device_id 永不由客户端提供。
+- 设备列表 online_status 与 status 分离；跨家庭统一 404。
+- 配对码、签名、Token 原文不写日志；初始化/交换按 IP、心跳按设备做进程内频率限制；限流桶有容量上限并清理过期项。
+- 本阶段不实现设备任务分发、bootstrap 任务内容、远程命令或 WebSocket。
+
 ---
 
 ## 5. 设备注册与扫码配对协议
@@ -490,6 +530,8 @@ stateDiagram-v2
 - `GET /api/v1/devices/me/bootstrap`：设备获取授权家庭、配置、同步策略。
 - `POST /api/v1/devices/me/heartbeat`：设备心跳。
 - `POST /api/v1/devices/:id/revoke`：家长解绑/撤销设备。
+
+> DEV-01 已实现 init/confirm/exchange、心跳、refresh、列表与 revoke；`GET /devices/me/bootstrap`、任务同步、远程命令等仍为后续阶段，不在当前实现范围。
 
 设备私钥建议在 Android Keystore 中生成并保护；若首期设备证明实施成本过高，仍必须采用短期一次性配对码、速率限制、HTTPS、设备凭证轮换和服务端撤销机制，并把设备证明列为安全增强项。
 
