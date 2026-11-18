@@ -498,7 +498,7 @@ curl -X PATCH "http://localhost:3000/api/v1/children/$CHILD_ID?family_id=$FAMILY
 | POST | `/api/v1/devices/me/refresh`                 | Device Refresh Token                       |
 | POST | `/api/v1/devices/:id/revoke?family_id=`      | 家长，`family:manage_content`              |
 
-配对码 256-bit CSPRNG，数据库只存 SHA-256；默认 5 分钟、一次性消费。设备交换必须用 P-256 私钥对 `device_id + pairing_id + challenge + expires_at` 的 canonical 文本签名。设备列表不返回公钥/Token/摘要；解绑后旧 Access/Refresh 立即失效；不提供物理删除。
+配对码 256-bit CSPRNG，数据库只存 SHA-256；默认 5 分钟、一次性消费。设备交换必须用 P-256 私钥对 `device_id + pairing_id + challenge + expires_at` 的 canonical 文本签名。配对初始化和未认证的设备交换按 IP 限流，心跳按设备限流；限流桶有容量上限并定期清理过期项。设备列表不返回公钥/Token/摘要；解绑后旧 Access/Refresh 立即失效；不提供物理删除。
 
 ### 测试
 
@@ -664,7 +664,7 @@ npm run test:db      # PostgreSQL 集成测试（需要本地真实数据库）
 - 微信登录：Provider 成功/超时/网络/限流/无效 code/异常 JSON、AES-256-GCM 加解密与篡改检测、HMAC 作用域、用户复用/创建/UnionID 补全/停用拒绝/并发 P2002、HTTP 登录接口与真实 PostgreSQL 集成。
 - 家庭：创建事务与 owner membership、家庭/成员权限矩阵、当前家庭 0/1/多家庭选择、FamilyAccessGuard 路径/查询与冲突、跨用户 404、非法 UUID、removed/archived/disabled 拒绝、唯一约束、事务失败回滚、HTTP 响应和 Request ID。
 - 孩子：创建/列表/详情/更新、active 默认过滤与 include_inactive、inactive 恢复、跨家庭 IDOR（含同一用户 A/B 家庭）、viewer 只读、昵称/年级校验、child.id + familyId 查询条件、事务外数据保留。
-- 设备：配对码哈希/过期/一次性、P-256 签名、并发交换、凭证轮换/重放、心跳、在线状态、解绑、跨家庭设备隔离、家长/设备 Token 隔离。
+- 设备：配对码哈希/过期/一次性、P-256 签名、并发交换、交换 IP 限流、限流器容量/过期清理、凭证轮换/重放、心跳、在线状态、解绑、跨家庭设备隔离、家长/设备 Token 隔离。
 
 家庭、孩子和设备接口的 HTTP E2E 需要真实家长/设备 Session 或 PostgreSQL，因此与数据库集成测试一起在 `test/db/{families,children,devices}.db-spec.ts` 中执行（`npm run test:db`）；无数据库的 `test:e2e` 保持认证/设备认证边界覆盖。测试专用 Controller / DTO 仅位于 `test/support/`，不会注册到生产应用。测试不依赖 Redis、微信真实凭据或 AI Key。
 

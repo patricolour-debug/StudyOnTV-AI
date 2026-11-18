@@ -163,6 +163,7 @@ npm run test:db   # 真实 PostgreSQL + HTTP 安全/集成测试
 | 错误 ECDSA 签名 | 400，attempt_count 增加 | “rejects invalid signatures and allows only one concurrent exchange” |
 | 正确签名交换 | 200，设备 active + 凭证 | “confirms and exchanges a pairing, then authenticates the device” |
 | 并发重复交换 | 最多一个 200 | “rejects invalid signatures and allows only one concurrent exchange” |
+| 未认证交换按 IP 限流 | 429 / 42900 | “rate limits unauthenticated exchange attempts by IP” |
 | 同一配对码确认两个家庭 | 400，confirmedFamily 不变 | “enforces confirm roles and family membership” |
 | viewer 确认/解绑 | 403 | “enforces confirm roles…” / “allows viewer device list…” |
 | 非成员/archived/removed 确认 | 404 | 同上 |
@@ -183,6 +184,7 @@ npm run test:db   # 真实 PostgreSQL + HTTP 安全/集成测试
 - `backend/test/device-auth.e2e-spec.ts`：无数据库设备认证边界。
 - `backend/test/db/devices.db-spec.ts`：真实 PostgreSQL + HTTP 配对/凭证/心跳/解绑/跨家庭。
 - 设备接口使用 `DeviceAuthGuard`；家长设备接口使用 ParentAuthGuard + FamilyAccessGuard。
+- `device-rate-limiter.service.spec.ts` 覆盖桶容量上限、过期清理、窗口重置。
 
 ## 11. 未来家庭业务模块的强制要求
 

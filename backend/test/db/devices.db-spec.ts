@@ -788,4 +788,22 @@ describe('DEV-01 device pairing and management', () => {
       .send({ refresh_token: tokens.refresh_token, device_id: init.device_id })
       .expect(400);
   });
+  it('rate limits unauthenticated exchange attempts by IP', async () => {
+    let sawRateLimit = false;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const response = await api()
+        .post('/api/v1/devices/pairing/exchange')
+        .send({
+          pairing_code: 'a'.repeat(43),
+          signature: 'a'.repeat(43),
+        });
+      if (response.status === 429) {
+        expect((response.body as ApiEnvelope<unknown>).code).toBe(42900);
+        sawRateLimit = true;
+        break;
+      }
+      expect(response.status).toBe(400);
+    }
+    expect(sawRateLimit).toBe(true);
+  });
 });

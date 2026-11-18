@@ -11,7 +11,10 @@ import { DevicesService } from './devices.service.js';
   controllers: [DevicesController],
   providers: [
     DeviceTokenService,
-    DeviceRateLimiter,
+    {
+      provide: DeviceRateLimiter,
+      useFactory: () => new DeviceRateLimiter(),
+    },
     DeviceAuthGuard,
     DevicesService,
   ],

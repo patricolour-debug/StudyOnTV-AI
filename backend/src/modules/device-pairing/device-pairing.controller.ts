@@ -92,6 +92,7 @@ export class DevicePairingController {
     const result: ExchangePairingResult = await this.pairing.exchange(
       dto.pairing_code,
       dto.signature,
+      request.ip ?? request.socket.remoteAddress ?? 'unknown',
       request.requestId,
     );
     return {

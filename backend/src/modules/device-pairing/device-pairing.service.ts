@@ -177,8 +177,17 @@ export class DevicePairingService {
   async exchange(
     pairingCode: string,
     signature: string,
+    ip: string,
     requestId?: string | null,
   ): Promise<ExchangePairingResult> {
+    if (!this.rateLimiter.allow(`pairing-exchange:${ip}`, 60, 60_000)) {
+      throw new AppException(
+        HttpStatus.TOO_MANY_REQUESTS,
+        ErrorCode.TOO_MANY_REQUESTS,
+        '请求过于频繁',
+      );
+    }
+
     const pairing = await this.database.prisma.devicePairing.findUnique({
       where: { pairingCodeHash: hashPairingCode(pairingCode) },
       include: { device: true },

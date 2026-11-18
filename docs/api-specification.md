@@ -440,6 +440,7 @@ expires_at:<expires_at ISO-8601>
 - 非法签名原子递增 attempt_count；默认最多 10 次。
 - 同一事务内 confirmed → exchanged、设备 pending_pairing → active 并写入 family_id/paired_at、创建设备凭证。
 - 并发重复交换最多一个成功。
+- 未认证交换按 IP 做进程内有界频率限制；超限返回 429 / `42900`。
 - 成功 HTTP 200：
 
 ```json

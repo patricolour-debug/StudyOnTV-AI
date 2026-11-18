@@ -470,7 +470,7 @@ ParentAuthGuard
 - 家长设备列表/解绑：ParentAuthGuard + FamilyAccessGuard + family:read/manage_content。
 - 设备心跳/refresh：DeviceAuthGuard / 独立 refresh，device_id 永不由客户端提供。
 - 设备列表 online_status 与 status 分离；跨家庭统一 404。
-- 配对码、签名、Token 原文不写日志；初始化/心跳有进程内频率限制。
+- 配对码、签名、Token 原文不写日志；初始化/交换按 IP、心跳按设备做进程内频率限制；限流桶有容量上限并清理过期项。
 - 本阶段不实现设备任务分发、bootstrap 任务内容、远程命令或 WebSocket。
 
 ---
