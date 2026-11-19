@@ -6,7 +6,9 @@
 - 基线：`main`
 - 基线 SHA：`90c680b5ea9824bcd97a1eee7bd0a0c512e69df4`
 - 开发分支：`feature/miniprogram-pairing-01`
-- 当前提交：`579a4f76f90e7deec17568c0e776028f53b0c8b1`
+- 审查修正前 HEAD：`c9413e20428ad079c40d37a44d8db135d8e76f5d`
+- 登录/域名修正提交：`87f7bd05f01f143b7b189dac0e77639fae6ab207`
+- 最终文档/CI HEAD：见 PR #23 最终回复
 - PR：#23（https://github.com/patricolour-debug/StudyOnTV-AI/pull/23），保持 OPEN，未合并。
 - 未修改 `backend/`、Prisma、Android 工程或 DEV-01 配对协议。
 
@@ -116,13 +118,13 @@ npm test
 TypeScript typecheck: 通过（无输出错误）
 Vitest:
 Test Files  2 passed (2)
-Tests       22 passed (22)
+Tests       24 passed (24)
 ```
 
 覆盖：
 
 1. 登录成功并保存完整 Token。
-2. 登录失败不写入 Token。
+2. 登录失败不写入 Token，并回到 `unauthenticated`。
 3. 空家庭列表。
 4. owner 家庭可选择。
 5. parent 家庭可选择。
@@ -136,6 +138,10 @@ Tests       22 passed (22)
 13. Refresh 失败清除登录态。
 14. 并发 401 只刷新一次。
 15. 确认按钮防重复提交。
+16. 微信登录失败后直接回到 `unauthenticated`。
+17. 登录失败后再次点击登录可正常进入家庭加载流程。
+18. 登录失败不发起家庭列表请求。
+19. 登录成功但家庭列表加载失败仍按家庭错误处理，不误判为登录失败。
 
 测试使用 `FakeTransport`/`FakeAuth`/`FakeFamilies`/`FakePairing`，属于 Mock 测试；不代表真实微信登录或真实设备配对。
 
@@ -143,6 +149,12 @@ CI：
 
 - Miniprogram CI（success）：https://github.com/patricolour-debug/StudyOnTV-AI/actions/runs/44465789851
 - Backend CI（success，确认未影响 DEV-01）：https://github.com/patricolour-debug/StudyOnTV-AI/actions/runs/44465789763
+
+## 6.1 本轮审查修正
+
+- R1-01：`project.config.json` 的 `setting.urlCheck` 恢复为 `true`；README 说明仅本地调试时临时关闭，体验版/生产必须 HTTPS + 合法 request 域名。
+- R1-02：`PairingFlow.login()` 将 `wx.login`/后端登录失败与家庭加载失败分离；登录失败回到 `unauthenticated`，不请求家庭列表，用户可直接重试登录。
+- R1-03：开发报告更新提交 SHA、24 个测试结果和真实环境未完成说明。
 
 ## 7. 微信开发者工具测试
 
@@ -195,7 +207,8 @@ Error: 需要重新登录
 ## 10. 已知问题与风险
 
 - 小程序 Token 存储在微信本地存储，属于平台提供的能力；没有额外加密层。
-- `develop` 使用 HTTP 本地地址，`urlCheck` 在 `project.config.json` 中关闭；正式体验版/生产必须使用 HTTPS 合法域名。
+- `project.config.json` 默认 `urlCheck: true`；仅本地开发者工具调试 HTTP 时临时在 IDE 中关闭，不得提交关闭配置，体验版/生产必须使用 HTTPS 合法域名。
+- 微信登录失败（`wx.login` 或后端登录接口）会回到 `unauthenticated`，保留登录按钮；不会调用家庭列表，也不会暴露原始异常。
 - `touristappid` 只能用于本地打开，不能用于真实登录/扫码/发布。
 - `RELEASE_API_BASE_URL` 为空是刻意设计，避免提交伪造生产域名；部署前必须配置。
 - 没有实现家庭创建/加入；无家庭用户只看到提示。
