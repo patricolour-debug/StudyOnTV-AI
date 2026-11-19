@@ -184,7 +184,7 @@ Tests       24 passed (24)
 - 微信开发者工具 CLI 登录：`islogin` 返回 `true`，已登录。
 - 项目 AppID：仍为 `touristappid`。
 - TypeScript 类型检查：通过。
-- **真实 AppID 的开发者工具编译/页面预览：未完成**。原因是缺少真实小程序 AppID，而不是开发者工具未登录；`touristappid` 仅用于本地打开，不能替代真实小程序预览。
+- **真实 AppID 的开发者工具编译/页面预览：未完成**。原因是缺少真实小程序 AppID；开发者工具 CLI 登录状态已确认；`touristappid` 仅用于本地打开，不能替代真实小程序预览。
 - 未将 touristappid 的结果描述为真实小程序编译成功。
 
 ## 8. 真实微信/Android 联调状态
