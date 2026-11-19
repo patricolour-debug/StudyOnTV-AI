@@ -4,7 +4,7 @@
 
 - 修正开始前 HEAD：`b063b3881ca032d577c3fe2097db57c27f5ec471`
 - 修正分支：`feature/dev-02-android-device-pairing`
-- 修正完成后 HEAD：见本报告提交后的 PR #22 HEAD（最终回复提供）。
+- 代码修正提交：`2ef3a62`（本报告随后的文档提交会更新 PR HEAD，最终 SHA 见最终回复）。
 - 未修改 `backend/`，未修改 DEV-01 API、DTO、签名协议、JWT issuer/audience 或数据库。
 
 ## 2. R1：Debug / Release 网络安全隔离
@@ -161,13 +161,13 @@ release: android:usesCleartextTraffic="false"
 | `AesGcmCodecTest` | AES-GCM 正常、随机 IV、篡改密文/IV、错误 key | ✅ 5 |
 | `EncryptedCredentialStoreTest` | 加密记录、随机 IV、篡改、缺失 key、原子保存失败、旧明文迁移、过期旧数据、失败保留旧数据、clear | ✅ 12 |
 | `DeviceAuthRepositoryTest` | IN_FLIGHT 先持久化、保存失败不发请求、成功保存 READY、超时保留 IN_FLIGHT、重启阻断、401、网络失败、保存新 Token 失败、IN_FLIGHT heartbeat 阻断 | ✅ 11 |
-| `DevicePairingRepositoryTest` | restore IN_FLIGHT→RECOVERY、Corrupt→NEEDS、密钥指纹、正常配对 | ✅ 6 |
+| `DevicePairingRepositoryTest` | restore IN_FLIGHT→RECOVERY、Corrupt→NEEDS、加密存储跨进程重启、密钥指纹、正常配对 | ✅ 7 |
 | 原有 crypto/state/API 测试 | Base64URL、JWK、签名原文、DER、向量、状态机、真实后端集成 | ✅ 原有测试继续通过 |
 | `AndroidKeystoreDeviceKeyManagerTest` | Keystore 私钥/签名（仪器） | 编译，未执行（R4 真机范围） |
 | `AndroidKeystoreAesGcmCipherTest` | Keystore AES 加解密、IV、篡改、删 key 失败（仪器） | 编译，未执行（R4 真机范围） |
 
-本地完整结果：**45 个 JVM 测试，1 个真实后端集成测试在无 fixture 时跳过；有 fixture 时全部通过。**  
-实际执行结果：`tests=45 skipped=1 failures=0 errors=0`（默认无 fixture）；真实后端集成测试单独执行通过。
+本地完整结果：**46 个 JVM 测试，1 个真实后端集成测试在无 fixture 时跳过；有 fixture 时全部通过。**
+实际执行结果：`tests=46 skipped=1 failures=0 errors=0`（默认无 fixture）；真实后端集成测试单独执行通过。
 
 ### 联合场景覆盖
 

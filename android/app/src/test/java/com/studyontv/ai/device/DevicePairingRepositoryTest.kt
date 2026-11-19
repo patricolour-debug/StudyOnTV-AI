@@ -88,6 +88,32 @@ class DevicePairingRepositoryTest {
     }
 
     @Test
+    fun processRestartDetectsInFlightInEncryptedStore() {
+        val keyProvider = FakeKeyProvider()
+        val keyValueStore = InMemoryKeyValueStore()
+        val pending = credentials().copy(
+            keyFingerprint = keyProvider.publicJwk().fingerprint(),
+            refreshState = RefreshState.IN_FLIGHT,
+        )
+        EncryptedCredentialStore(keyValueStore, TestAesGcmCipher()).save(pending)
+
+        // Simulates a new process/repository reading the same persisted store.
+        val restartedStore = EncryptedCredentialStore(keyValueStore, TestAesGcmCipher())
+        val machine = DeviceStateMachine()
+        val repository = DevicePairingRepository(
+            keyProvider,
+            restartedStore,
+            FakeDeviceApi(),
+            machine,
+        )
+
+        assertNull(repository.restore())
+        assertEquals(DeviceState.NEEDS_REPAIRING, machine.state.value)
+        val persisted = restartedStore.load() as CredentialLoadResult.Loaded
+        assertEquals(RefreshState.RECOVERY_REQUIRED, persisted.credentials.refreshState)
+    }
+
+    @Test
     fun corruptEncryptedRecordRequiresRepair() {
         val store = InMemoryCredentialStore().apply { corrupt = true }
         val machine = DeviceStateMachine()
