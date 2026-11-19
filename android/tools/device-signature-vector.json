@@ -1,0 +1,10 @@
+{
+  "payload": "studyontv-device-pairing:v1\ndevice_id:01912345-0000-7000-8000-000000000001\npairing_id:01912345-0000-7000-8000-000000000002\nchallenge:fixed-challenge-for-dev-02\nexpires_at:2026-11-18T16:00:00.000Z",
+  "publicKey": {
+    "kty": "EC",
+    "crv": "P-256",
+    "x": "oKIfc0Kiu7uv4AUViSMdfaj401sXl60GDAwTdEpd8xg",
+    "y": "hZi97wdJ_L8D79vQHU4QDQYYiI1If0ZUs4p3XeYX4_A"
+  },
+  "signature": "MEYCIQDJhKJRaq_60sTtMk8pWj3lZrdQYRnkiC0gEBUIL1lwfwIhANDXzXZ_8p1QL0CKT9Dx5ssRVjQopOlyCh5Bhi44UmMN"
+}

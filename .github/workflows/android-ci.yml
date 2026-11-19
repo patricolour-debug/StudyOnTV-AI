@@ -1,0 +1,66 @@
+name: Android CI
+
+on:
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: android-gradle-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: android-gradle-
+
+      - name: Unit tests
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Build debug APK
+        working-directory: android
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Build release APK with HTTPS endpoint
+        working-directory: android
+        run: >-
+          ./gradlew :app:assembleRelease
+          -PSTUDYONTV_RELEASE_API_BASE_URL=https://api.studyontv.example/api/v1
+          --no-daemon --stacktrace
+
+      - name: Verify merged network security manifests
+        working-directory: android
+        run: ./tools/verify-network-config.sh
+
+      - name: Reject HTTP release configuration
+        working-directory: android
+        run: |
+          if ./gradlew :app:assembleRelease \
+              -PSTUDYONTV_RELEASE_API_BASE_URL=http://127.0.0.1:3000/api/v1 \
+              --no-daemon > /tmp/release-http.log 2>&1; then
+            echo "Release build unexpectedly accepted HTTP" >&2
+            exit 1
+          fi
+          grep -q 'must use HTTPS' /tmp/release-http.log

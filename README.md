@@ -38,7 +38,7 @@
 - `docs/`：产品、架构、数据模型、API、开发计划和决策记录。
 - `miniprogram/`：微信小程序。
 - `backend/`：NestJS 后端。
-- `android/`：Android TV/手机/平板客户端。
+- `android/`：Android TV/手机/平板客户端（DEV-02 最小设备配对/认证模块，见 `docs/dev-02/android-device-pairing-report.md`）。
 - `admin-web/`：预留，暂不属于 MVP。
 - `infrastructure/`：部署、环境与运维配置。
 
