@@ -42,3 +42,25 @@ jobs:
       - name: Build debug APK
         working-directory: android
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Build release APK with HTTPS endpoint
+        working-directory: android
+        run: >-
+          ./gradlew :app:assembleRelease
+          -PSTUDYONTV_RELEASE_API_BASE_URL=https://api.studyontv.example/api/v1
+          --no-daemon --stacktrace
+
+      - name: Verify merged network security manifests
+        working-directory: android
+        run: ./tools/verify-network-config.sh
+
+      - name: Reject HTTP release configuration
+        working-directory: android
+        run: |
+          if ./gradlew :app:assembleRelease \
+              -PSTUDYONTV_RELEASE_API_BASE_URL=http://127.0.0.1:3000/api/v1 \
+              --no-daemon > /tmp/release-http.log 2>&1; then
+            echo "Release build unexpectedly accepted HTTP" >&2
+            exit 1
+          fi
+          grep -q 'must use HTTPS' /tmp/release-http.log

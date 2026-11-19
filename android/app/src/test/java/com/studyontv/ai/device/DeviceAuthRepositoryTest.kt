@@ -89,37 +89,102 @@ class DeviceAuthRepositoryTest {
     }
 
     @Test
-    fun ambiguousRefreshIsNotBlindlyReplayed() = runTest {
+    fun inFlightIsPersistedBeforeRequest() = runTest {
         val original = credentials()
         val store = InMemoryCredentialStore(original)
+        var observed: RefreshState? = null
         val api = FakeDeviceApi().apply {
-            refreshFailure = IOException("timeout")
+            onRefresh = { observed = store.value?.refreshState }
         }
         val machine = DeviceStateMachine(DeviceState.CONNECTED)
         val repository = DeviceAuthRepository(store, api, machine)
 
-        runCatching { repository.refresh(original) }
-        val second = runCatching { repository.refresh(original) }.exceptionOrNull()
+        repository.refresh(original)
 
-        assertTrue(second is DeviceRefreshUncertainException)
-        assertEquals(1, api.refreshCalls)
-        assertEquals(original, store.value)
+        assertEquals(RefreshState.IN_FLIGHT, observed)
+        assertEquals(RefreshState.READY, store.value?.refreshState)
     }
 
     @Test
-    fun refreshNetworkFailureKeepsOldCredentials() = runTest {
+    fun inFlightSaveFailureDoesNotCallApi() = runTest {
         val original = credentials()
-        val store = InMemoryCredentialStore(original)
-        val api = FakeDeviceApi().apply {
-            refreshFailure = IOException("timeout")
-        }
+        val store = InMemoryCredentialStore(original).apply { failSave = true }
+        val api = FakeDeviceApi()
         val machine = DeviceStateMachine(DeviceState.CONNECTED)
         val repository = DeviceAuthRepository(store, api, machine)
 
         val error = runCatching { repository.refresh(original) }.exceptionOrNull()
 
-        assertTrue(error is IOException)
+        assertTrue(error is CredentialPersistenceException)
+        assertEquals(0, api.refreshCalls)
         assertEquals(original, store.value)
-        assertEquals(DeviceState.NETWORK_UNAVAILABLE, machine.state.value)
+        assertEquals(DeviceState.NEEDS_REPAIRING, machine.state.value)
+    }
+
+    @Test
+    fun newTokenSaveFailureLeavesInFlightAndDoesNotReportSuccess() = runTest {
+        val original = credentials()
+        val store = InMemoryCredentialStore(original).apply { failSaveAt = 2 }
+        val api = FakeDeviceApi()
+        val machine = DeviceStateMachine(DeviceState.CONNECTED)
+        val repository = DeviceAuthRepository(store, api, machine)
+
+        val error = runCatching { repository.refresh(original) }.exceptionOrNull()
+
+        assertTrue(error is CredentialPersistenceException)
+        assertEquals(1, api.refreshCalls)
+        assertEquals(RefreshState.IN_FLIGHT, store.value?.refreshState)
+        assertEquals("access-token", store.value?.accessToken)
+        assertEquals(DeviceState.NEEDS_REPAIRING, machine.state.value)
+    }
+
+    @Test
+    fun timeoutKeepsInFlightAndSecondAttemptIsBlocked() = runTest {
+        val original = credentials()
+        val store = InMemoryCredentialStore(original)
+        val api = FakeDeviceApi().apply {
+            refreshFailure = IOException("timeout")
+        }
+        val machine = DeviceStateMachine(DeviceState.CONNECTED)
+        val repository = DeviceAuthRepository(store, api, machine)
+
+        val first = runCatching { repository.refresh(original) }.exceptionOrNull()
+        val second = runCatching { repository.refresh(store.value!!) }.exceptionOrNull()
+
+        assertTrue(first is IOException)
+        assertTrue(second is DeviceRefreshRecoveryRequiredException)
+        assertEquals(1, api.refreshCalls)
+        assertEquals(RefreshState.IN_FLIGHT, store.value?.refreshState)
+        assertEquals(DeviceState.NEEDS_REPAIRING, machine.state.value)
+    }
+
+    @Test
+    fun inFlightHeartbeatDoesNotCallNetwork() = runTest {
+        val inFlight = credentials().copy(refreshState = RefreshState.IN_FLIGHT)
+        val store = InMemoryCredentialStore(inFlight)
+        val api = FakeDeviceApi()
+        val machine = DeviceStateMachine(DeviceState.CONNECTED)
+        val repository = DeviceAuthRepository(store, api, machine)
+
+        val error = runCatching { repository.heartbeat(inFlight, "0.1.0") }.exceptionOrNull()
+
+        assertTrue(error is DeviceRefreshRecoveryRequiredException)
+        assertEquals(0, api.heartbeatCalls)
+        assertEquals(0, api.refreshCalls)
+        assertEquals(DeviceState.NEEDS_REPAIRING, machine.state.value)
+    }
+
+    @Test
+    fun recoveryRequiredStateBlocksRefresh() = runTest {
+        val recovery = credentials().copy(refreshState = RefreshState.RECOVERY_REQUIRED)
+        val store = InMemoryCredentialStore(recovery)
+        val api = FakeDeviceApi()
+        val machine = DeviceStateMachine(DeviceState.NEEDS_REPAIRING)
+        val repository = DeviceAuthRepository(store, api, machine)
+
+        val error = runCatching { repository.refresh(recovery) }.exceptionOrNull()
+
+        assertTrue(error is DeviceRefreshRecoveryRequiredException)
+        assertEquals(0, api.refreshCalls)
     }
 }

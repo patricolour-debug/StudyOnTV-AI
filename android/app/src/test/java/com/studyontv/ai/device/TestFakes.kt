@@ -40,13 +40,23 @@ class FakeKeyProvider(
 class InMemoryCredentialStore(
     var value: DeviceCredentials? = null,
 ) : DeviceCredentialStore {
+    var corrupt = false
     var failSave = false
+    var failSaveAt: Int? = null
     var saveCount = 0
+    var saveAttempts = 0
 
-    override fun load(): DeviceCredentials? = value
+    override fun load(): CredentialLoadResult = when {
+        corrupt -> CredentialLoadResult.Corrupt
+        value == null -> CredentialLoadResult.Absent
+        else -> CredentialLoadResult.Loaded(value!!)
+    }
 
     override fun save(credentials: DeviceCredentials) {
-        if (failSave) throw IllegalStateException("save failed")
+        saveAttempts += 1
+        if (failSave || failSaveAt == saveAttempts) {
+            throw IllegalStateException("save failed")
+        }
         saveCount += 1
         value = credentials
     }
@@ -64,6 +74,7 @@ class FakeDeviceApi : DeviceApiClient {
     var heartbeatFailures = ArrayDeque<Exception?>()
     var refreshFailure: Exception? = null
     var exchangeFailure: Exception? = null
+    var onRefresh: (() -> Unit)? = null
 
     override suspend fun init(request: PairingInitRequest): PairingInitResponse {
         initRequest = request
@@ -103,6 +114,7 @@ class FakeDeviceApi : DeviceApiClient {
 
     override suspend fun refresh(refreshToken: String): RefreshResponse {
         refreshCalls += 1
+        onRefresh?.invoke()
         refreshFailure?.let { throw it }
         return RefreshResponse(
             accessToken = "new-access-token",

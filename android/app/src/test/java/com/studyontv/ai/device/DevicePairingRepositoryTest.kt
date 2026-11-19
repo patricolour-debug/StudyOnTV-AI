@@ -72,6 +72,32 @@ class DevicePairingRepositoryTest {
     }
 
     @Test
+    fun restartWithInFlightRefreshRequiresRecoveryWithoutReplay() {
+        val keyProvider = FakeKeyProvider()
+        val stored = credentials().copy(
+            keyFingerprint = keyProvider.publicJwk().fingerprint(),
+            refreshState = RefreshState.IN_FLIGHT,
+        )
+        val store = InMemoryCredentialStore(stored)
+        val machine = DeviceStateMachine()
+        val repository = DevicePairingRepository(keyProvider, store, FakeDeviceApi(), machine)
+
+        assertNull(repository.restore())
+        assertEquals(DeviceState.NEEDS_REPAIRING, machine.state.value)
+        assertEquals(RefreshState.RECOVERY_REQUIRED, store.value?.refreshState)
+    }
+
+    @Test
+    fun corruptEncryptedRecordRequiresRepair() {
+        val store = InMemoryCredentialStore().apply { corrupt = true }
+        val machine = DeviceStateMachine()
+        val repository = DevicePairingRepository(FakeKeyProvider(), store, FakeDeviceApi(), machine)
+
+        assertNull(repository.restore())
+        assertEquals(DeviceState.NEEDS_REPAIRING, machine.state.value)
+    }
+
+    @Test
     fun restoreUsesExistingIdentityWhenFingerprintMatches() {
         val keyProvider = FakeKeyProvider()
         val stored = credentials().copy(keyFingerprint = keyProvider.publicJwk().fingerprint())

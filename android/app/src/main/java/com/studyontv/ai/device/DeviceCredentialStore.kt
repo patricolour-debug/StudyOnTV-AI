@@ -1,6 +1,10 @@
 package com.studyontv.ai.device
 
-import android.content.Context
+enum class RefreshState {
+    READY,
+    IN_FLIGHT,
+    RECOVERY_REQUIRED,
+}
 
 data class DeviceCredentials(
     val deviceId: String,
@@ -10,36 +14,121 @@ data class DeviceCredentials(
     val credentialExpiresAtEpochSeconds: Long,
     val keyFingerprint: String,
     val lastHeartbeatAtEpochSeconds: Long?,
+    val refreshState: RefreshState = RefreshState.READY,
 )
 
+sealed interface CredentialLoadResult {
+    data object Absent : CredentialLoadResult
+    data class Loaded(val credentials: DeviceCredentials) : CredentialLoadResult
+    data object Corrupt : CredentialLoadResult
+}
+
 interface DeviceCredentialStore {
-    fun load(): DeviceCredentials?
+    fun load(): CredentialLoadResult
     fun save(credentials: DeviceCredentials)
     fun clear()
 }
 
 /**
- * Stores only device tokens/metadata in private SharedPreferences. The private
- * key is never stored here; it lives in Android Keystore.
+ * Encrypts the complete credential record, including RefreshState, with
+ * AES-256-GCM and writes it as one SharedPreferences commit. Legacy plaintext
+ * keys are migrated only after the encrypted record has been read back and
+ * authenticated.
  */
-class SharedPreferencesDeviceCredentialStore(context: Context) : DeviceCredentialStore {
-    private val preferences =
-        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+class EncryptedCredentialStore(
+    private val keyValueStore: KeyValueStore,
+    private val cipher: CredentialCipher,
+) : DeviceCredentialStore {
+    override fun load(): CredentialLoadResult {
+        val encoded = keyValueStore.getString(KEY_RECORD)
+        if (encoded != null) {
+            val credentials = try {
+                decryptRecord(encoded)
+            } catch (_: Exception) {
+                return CredentialLoadResult.Corrupt
+            }
+            // A previous migration may have written the encrypted record but
+            // failed to remove the legacy plaintext keys. Never return usable
+            // credentials while plaintext remains.
+            if (hasLegacyKeys() &&
+                !keyValueStore.commit(puts = emptyMap(), removes = LEGACY_KEYS)
+            ) {
+                return CredentialLoadResult.Corrupt
+            }
+            return CredentialLoadResult.Loaded(credentials)
+        }
 
-    override fun load(): DeviceCredentials? {
-        val deviceId = preferences.getString(KEY_DEVICE_ID, null) ?: return null
-        val accessToken = preferences.getString(KEY_ACCESS_TOKEN, null) ?: return null
-        val refreshToken = preferences.getString(KEY_REFRESH_TOKEN, null) ?: return null
-        val fingerprint = preferences.getString(KEY_FINGERPRINT, null) ?: return null
-        val accessExpiry = preferences.getLong(KEY_ACCESS_EXPIRY, 0L)
-        val credentialExpiry = preferences.getLong(KEY_CREDENTIAL_EXPIRY, 0L)
+        val legacy = readLegacy() ?: return if (hasLegacyKeys()) {
+            CredentialLoadResult.Corrupt
+        } else {
+            CredentialLoadResult.Absent
+        }
+
+        return try {
+            val encrypted = encryptRecord(legacy)
+            check(
+                keyValueStore.commit(
+                    puts = mapOf(KEY_RECORD to encrypted),
+                    removes = emptySet(),
+                ),
+            ) { "encrypted credential migration write failed" }
+            val verified = keyValueStore.getString(KEY_RECORD)?.let(::decryptRecord)
+                ?: throw IllegalStateException("migrated credential record missing")
+            check(verified == legacy) { "migrated credential record mismatch" }
+            check(
+                keyValueStore.commit(
+                    puts = emptyMap(),
+                    removes = LEGACY_KEYS,
+                ),
+            ) { "legacy credential cleanup failed" }
+            CredentialLoadResult.Loaded(legacy)
+        } catch (_: Exception) {
+            CredentialLoadResult.Corrupt
+        }
+    }
+
+    override fun save(credentials: DeviceCredentials) {
+        val encoded = encryptRecord(credentials)
+        check(
+            keyValueStore.commit(
+                puts = mapOf(KEY_RECORD to encoded),
+                removes = LEGACY_KEYS,
+            ),
+        ) { "encrypted credential save failed" }
+    }
+
+    override fun clear() {
+        check(
+            keyValueStore.commit(
+                puts = emptyMap(),
+                removes = LEGACY_KEYS + KEY_RECORD,
+            ),
+        ) { "encrypted credential clear failed" }
+    }
+
+    private fun encryptRecord(credentials: DeviceCredentials): String {
+        val payload = cipher.encrypt(CredentialRecordCodec.serialize(credentials))
+        return EncryptedRecordCodec.encode(payload)
+    }
+
+    private fun decryptRecord(encoded: String): DeviceCredentials {
+        val payload = EncryptedRecordCodec.decode(encoded)
+        return CredentialRecordCodec.deserialize(cipher.decrypt(payload))
+    }
+
+    private fun readLegacy(): DeviceCredentials? {
+        if (!hasLegacyKeys()) return null
+        val deviceId = keyValueStore.getString(KEY_LEGACY_DEVICE_ID) ?: return null
+        val accessToken = keyValueStore.getString(KEY_LEGACY_ACCESS_TOKEN) ?: return null
+        val refreshToken = keyValueStore.getString(KEY_LEGACY_REFRESH_TOKEN) ?: return null
+        val fingerprint = keyValueStore.getString(KEY_LEGACY_FINGERPRINT) ?: return null
+        val accessExpiry = keyValueStore.getString(KEY_LEGACY_ACCESS_EXPIRY)?.toLongOrNull()
+            ?: return null
+        val credentialExpiry =
+            keyValueStore.getString(KEY_LEGACY_CREDENTIAL_EXPIRY)?.toLongOrNull() ?: return null
         if (accessExpiry <= 0L || credentialExpiry <= 0L) return null
         val heartbeat =
-            if (preferences.contains(KEY_LAST_HEARTBEAT)) {
-                preferences.getLong(KEY_LAST_HEARTBEAT, 0L)
-            } else {
-                null
-            }
+            keyValueStore.getString(KEY_LEGACY_LAST_HEARTBEAT)?.toLongOrNull()
         return DeviceCredentials(
             deviceId = deviceId,
             accessToken = accessToken,
@@ -48,37 +137,35 @@ class SharedPreferencesDeviceCredentialStore(context: Context) : DeviceCredentia
             credentialExpiresAtEpochSeconds = credentialExpiry,
             keyFingerprint = fingerprint,
             lastHeartbeatAtEpochSeconds = heartbeat,
+            // The old store had no persisted RefreshState. A still-valid access
+            // token can be heartbeated safely; an expired one is ambiguous.
+            refreshState = if (accessExpiry <= java.time.Instant.now().epochSecond) {
+                RefreshState.RECOVERY_REQUIRED
+            } else {
+                RefreshState.READY
+            },
         )
     }
 
-    override fun save(credentials: DeviceCredentials) {
-        val editor = preferences.edit()
-            .putString(KEY_DEVICE_ID, credentials.deviceId)
-            .putString(KEY_ACCESS_TOKEN, credentials.accessToken)
-            .putString(KEY_REFRESH_TOKEN, credentials.refreshToken)
-            .putLong(KEY_ACCESS_EXPIRY, credentials.accessExpiresAtEpochSeconds)
-            .putLong(KEY_CREDENTIAL_EXPIRY, credentials.credentialExpiresAtEpochSeconds)
-            .putString(KEY_FINGERPRINT, credentials.keyFingerprint)
-        if (credentials.lastHeartbeatAtEpochSeconds != null) {
-            editor.putLong(KEY_LAST_HEARTBEAT, credentials.lastHeartbeatAtEpochSeconds)
-        } else {
-            editor.remove(KEY_LAST_HEARTBEAT)
-        }
-        check(editor.commit()) { "device credential save failed" }
-    }
-
-    override fun clear() {
-        check(preferences.edit().clear().commit()) { "device credential clear failed" }
-    }
+    private fun hasLegacyKeys(): Boolean = LEGACY_KEYS.any(keyValueStore::contains)
 
     companion object {
-        private const val PREFERENCES_NAME = "studyontv_device_credentials"
-        private const val KEY_DEVICE_ID = "device_id"
-        private const val KEY_ACCESS_TOKEN = "access_token"
-        private const val KEY_REFRESH_TOKEN = "refresh_token"
-        private const val KEY_ACCESS_EXPIRY = "access_expires_at"
-        private const val KEY_CREDENTIAL_EXPIRY = "credential_expires_at"
-        private const val KEY_FINGERPRINT = "key_fingerprint"
-        private const val KEY_LAST_HEARTBEAT = "last_heartbeat_at"
+        private const val KEY_RECORD = "encrypted_credential_record"
+        private val LEGACY_KEYS = setOf(
+            "device_id",
+            "access_token",
+            "refresh_token",
+            "access_expires_at",
+            "credential_expires_at",
+            "key_fingerprint",
+            "last_heartbeat_at",
+        )
+        private const val KEY_LEGACY_DEVICE_ID = "device_id"
+        private const val KEY_LEGACY_ACCESS_TOKEN = "access_token"
+        private const val KEY_LEGACY_REFRESH_TOKEN = "refresh_token"
+        private const val KEY_LEGACY_ACCESS_EXPIRY = "access_expires_at"
+        private const val KEY_LEGACY_CREDENTIAL_EXPIRY = "credential_expires_at"
+        private const val KEY_LEGACY_FINGERPRINT = "key_fingerprint"
+        private const val KEY_LEGACY_LAST_HEARTBEAT = "last_heartbeat_at"
     }
 }

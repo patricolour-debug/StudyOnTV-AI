@@ -7,6 +7,9 @@
 - 开发分支：`feature/dev-02-android-device-pairing`
 - 实现提交：`0946fbe43005039f19f559cf0e199bb9bcc6c583`
 - 未合并到 main，未修改 DEV-01 后端 API/数据库。
+- **后续修正：** R1/R2/R3 的安全修正及最新测试结果见
+  `docs/dev-02/dev-02-r1-r3-fix-report.md`；本文中关于明文 Token 和内存
+  Refresh 状态的旧描述已被该修正取代。
 
 ## 2. 文件改动清单
 
@@ -87,7 +90,7 @@
 - 从 `ECPublicKey.w` 读取坐标，规范化为固定 32 字节无符号大端，Base64URL 无 padding；`x`/`y` 均为 43 字符。
 - 签名 `SHA256withECDSA`，输出 DER，Base64URL 无 padding；未转换为 r||s。
 - 凭证保存时写入当前公钥 SHA-256 指纹；恢复时校验 Keystore 存在且指纹一致。密钥丢失/不匹配时清理旧凭证并进入 `NEEDS_REPAIRING`，仅重新配对时生成新密钥。
-- 私钥不写入 SharedPreferences、数据库、文件或日志。
+- Access/Refresh Token、过期信息和 Refresh 状态整体使用 Android Keystore AES-256-GCM 加密；私钥不写入 SharedPreferences、数据库、文件或日志。
 
 ## 5. 签名协议验证
 
@@ -121,7 +124,7 @@ POST /devices/me/heartbeat          401（撤销后）
 
 | 检查 | 结果 |
 | --- | --- |
-| `./gradlew :app:testDebugUnitTest` | ✅ 22 个 JVM 测试（含 1 个真实后端集成测试；无环境时该测试跳过） |
+| `./gradlew :app:testDebugUnitTest` | ✅ 45 个 JVM 测试（含 1 个真实后端集成测试；无环境时该测试跳过） |
 | `./gradlew :app:assembleDebug` | ✅ debug APK 构建成功 |
 | `./gradlew :app:assembleDebugAndroidTest` | ✅ 仪器测试 APK 构建成功（未执行，无设备） |
 | `node --experimental-strip-types android/tools/verify-device-vector.mjs` | ✅ 后端验签通过 |
@@ -150,9 +153,9 @@ JVM 覆盖：
 ## 8. 已知问题
 
 - 没有 Android 16 真机/模拟器，Keystore 持久化、重启恢复、断网恢复、撤销真机验收未完成。
-- 令牌保存在 app-private `SharedPreferences`，未做额外应用层加密；私钥不在其中，但 root/备份风险仍需加固。`allowBackup=false` 已设置。
-- 开发版允许 cleartext HTTP，生产必须切换 HTTPS 并移除 `usesCleartextTraffic`。
-- Refresh 网络超时被标记为结果不确定，进程内不会自动重放旧 Refresh Token，也不会删除仍可能有效的凭证；但该“不确定”标记未跨进程持久化，App 重启后仍可能用旧 token 重试，需后续持久化或增加服务端幂等/状态查询配合。
+- Token 已由 Keystore AES-256-GCM 加密；备份已禁用并显式排除凭证文件。
+- Debug 允许本地 cleartext HTTP；Release 禁止 cleartext 且拒绝非 HTTPS API 地址。
+- Refresh 不确定状态已持久化到加密凭证记录；重启后进入恢复/重新配对，不再重放旧 token。
 - 最小 UI 只覆盖配对、二维码、用户触发 exchange、心跳/刷新/状态显示，不是完整学习端 UI。
 - 未实现小程序确认页面；本任务边界只含 Android。
 - Android CI 已新增，但真机测试不在 CI 中。

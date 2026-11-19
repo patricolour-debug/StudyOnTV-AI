@@ -4,9 +4,26 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val apiBaseUrl =
-    (project.findProperty("STUDYONTV_API_BASE_URL") as String?)
+val debugApiBaseUrl =
+    (project.findProperty("STUDYONTV_DEBUG_API_BASE_URL") as String?)
+        ?: (project.findProperty("STUDYONTV_API_BASE_URL") as String?)
         ?: "http://10.0.2.2:3000/api/v1"
+val commonApiBaseUrl = project.findProperty("STUDYONTV_API_BASE_URL") as String?
+val isReleaseTask = gradle.startParameter.taskNames.any {
+    it.contains("Release", ignoreCase = true)
+}
+val releaseApiBaseUrl =
+    (project.findProperty("STUDYONTV_RELEASE_API_BASE_URL") as String?)
+        ?: if (isReleaseTask && commonApiBaseUrl != null) {
+            commonApiBaseUrl
+        } else {
+            "https://api.studyontv.example/api/v1"
+        }
+if (!releaseApiBaseUrl.startsWith("https://")) {
+    throw GradleException(
+        "STUDYONTV_RELEASE_API_BASE_URL must use HTTPS; got $releaseApiBaseUrl",
+    )
+}
 
 android {
     namespace = "com.studyontv.ai"
@@ -19,11 +36,15 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
     }
 
     buildTypes {
+        debug {
+            buildConfigField("String", "API_BASE_URL", "\"$debugApiBaseUrl\"")
+        }
         release {
+            buildConfigField("String", "API_BASE_URL", "\"$releaseApiBaseUrl\"")
+
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

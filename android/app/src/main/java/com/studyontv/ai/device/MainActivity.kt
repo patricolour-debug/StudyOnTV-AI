@@ -59,7 +59,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         keyProvider = AndroidKeystoreDeviceKeyManager()
-        credentialStore = SharedPreferencesDeviceCredentialStore(applicationContext)
+        credentialStore = EncryptedCredentialStore(
+            keyValueStore = SharedPreferencesKeyValueStore(applicationContext),
+            cipher = AndroidKeystoreAesGcmCipher(),
+        )
         stateMachine = DeviceStateMachine()
         api = HttpDeviceApiClient(BuildConfig.API_BASE_URL)
         pairingRepository = DevicePairingRepository(
@@ -145,7 +148,6 @@ class MainActivity : ComponentActivity() {
             busy = true
             try {
                 credentials = pairingRepository.exchange(session)
-                authRepository.resetRefreshUncertainty()
                 pairing = null
                 message = "设备已配对并保存凭证"
                 startHeartbeatLoop()

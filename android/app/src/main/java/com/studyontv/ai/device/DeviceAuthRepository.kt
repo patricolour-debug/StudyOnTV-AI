@@ -3,25 +3,25 @@ package com.studyontv.ai.device
 import java.io.IOException
 import java.time.Instant
 
-class DeviceRefreshUncertainException : IOException("refresh outcome is unknown")
+class DeviceRefreshRecoveryRequiredException :
+    IOException("refresh requires a new secure pairing")
+
+class CredentialPersistenceException(message: String) : IOException(message)
 
 class DeviceAuthRepository(
     private val credentialStore: DeviceCredentialStore,
     private val api: DeviceApiClient,
     private val stateMachine: DeviceStateMachine,
 ) {
-    private var refreshOutcomeUnknown = false
-
     suspend fun heartbeat(
         credentials: DeviceCredentials,
         appVersion: String,
     ): DeviceCredentials {
+        requireReady(credentials)
         var current = credentials
-        if (current.accessExpiresAtEpochSeconds <= Instant.now().epochSecond + DeviceConfig.ACCESS_TOKEN_REFRESH_SKEW_SECONDS) {
-            if (refreshOutcomeUnknown) {
-                stateMachine.transition(DeviceState.NETWORK_UNAVAILABLE)
-                throw DeviceRefreshUncertainException()
-            }
+        if (current.accessExpiresAtEpochSeconds <=
+            Instant.now().epochSecond + DeviceConfig.ACCESS_TOKEN_REFRESH_SKEW_SECONDS
+        ) {
             current = refresh(current)
         }
         return try {
@@ -45,62 +45,93 @@ class DeviceAuthRepository(
     }
 
     suspend fun refresh(credentials: DeviceCredentials): DeviceCredentials {
-        if (refreshOutcomeUnknown) {
-            stateMachine.transition(DeviceState.NETWORK_UNAVAILABLE)
-            throw DeviceRefreshUncertainException()
-        }
+        requireReady(credentials)
         stateMachine.transition(DeviceState.REFRESHING)
-        return try {
-            val response = api.refresh(credentials.refreshToken)
-            val updated = credentials.copy(
-                accessToken = response.accessToken,
-                refreshToken = response.refreshToken,
-                accessExpiresAtEpochSeconds =
-                    Instant.now().epochSecond + response.expiresIn,
-            )
-            credentialStore.save(updated)
-            refreshOutcomeUnknown = false
-            stateMachine.transition(DeviceState.CONNECTED)
-            updated
+
+        val inFlight = credentials.copy(refreshState = RefreshState.IN_FLIGHT)
+        try {
+            // Must be durable before the request leaves the device.
+            credentialStore.save(inFlight)
+        } catch (error: Exception) {
+            stateMachine.transition(DeviceState.NEEDS_REPAIRING)
+            throw CredentialPersistenceException("unable to persist refresh intent")
+        }
+
+        val response = try {
+            api.refresh(credentials.refreshToken)
         } catch (error: DeviceHttpException) {
-            if (error.status == 401) {
+            if (error.status == 400 || error.status == 401) {
                 credentialStore.clear()
                 stateMachine.transition(DeviceState.NEEDS_REPAIRING)
             } else {
-                stateMachine.transition(DeviceState.NETWORK_UNAVAILABLE)
+                // The server may have rotated before an explicit error was
+                // rendered. Do not automatically replay the old token.
+                markRecoveryRequired(credentials)
             }
             throw error
         } catch (error: IOException) {
-            refreshOutcomeUnknown = true
+            // Timeout/connection loss: keep IN_FLIGHT persisted.
             stateMachine.transition(DeviceState.NETWORK_UNAVAILABLE)
             throw error
         }
+
+        val updated = credentials.copy(
+            accessToken = response.accessToken,
+            refreshToken = response.refreshToken,
+            accessExpiresAtEpochSeconds = Instant.now().epochSecond + response.expiresIn,
+            refreshState = RefreshState.READY,
+        )
+        try {
+            credentialStore.save(updated)
+        } catch (error: Exception) {
+            // Never clear IN_FLIGHT or tell callers the refresh succeeded.
+            stateMachine.transition(DeviceState.NEEDS_REPAIRING)
+            throw CredentialPersistenceException("unable to persist refreshed credentials")
+        }
+        stateMachine.transition(DeviceState.CONNECTED)
+        return updated
     }
 
     private suspend fun heartbeatOnce(
         credentials: DeviceCredentials,
         appVersion: String,
     ): DeviceCredentials {
+        requireReady(credentials)
         try {
             api.heartbeat(credentials.accessToken, appVersion)
-            val updated = credentials.copy(
-                lastHeartbeatAtEpochSeconds = Instant.now().epochSecond,
-            )
-            credentialStore.save(updated)
-            stateMachine.transition(DeviceState.CONNECTED)
-            return updated
         } catch (error: IOException) {
             stateMachine.transition(DeviceState.NETWORK_UNAVAILABLE)
             throw error
         }
+        val updated = credentials.copy(
+            lastHeartbeatAtEpochSeconds = Instant.now().epochSecond,
+            refreshState = RefreshState.READY,
+        )
+        try {
+            credentialStore.save(updated)
+        } catch (error: Exception) {
+            stateMachine.transition(DeviceState.NEEDS_REPAIRING)
+            throw CredentialPersistenceException("unable to persist heartbeat metadata")
+        }
+        stateMachine.transition(DeviceState.CONNECTED)
+        return updated
     }
 
-    fun resetRefreshUncertainty() {
-        refreshOutcomeUnknown = false
+    private fun requireReady(credentials: DeviceCredentials) {
+        if (credentials.refreshState != RefreshState.READY) {
+            stateMachine.transition(DeviceState.NEEDS_REPAIRING)
+            throw DeviceRefreshRecoveryRequiredException()
+        }
+    }
+
+    private fun markRecoveryRequired(credentials: DeviceCredentials) {
+        runCatching {
+            credentialStore.save(credentials.copy(refreshState = RefreshState.RECOVERY_REQUIRED))
+        }
+        stateMachine.transition(DeviceState.NEEDS_REPAIRING)
     }
 
     fun clearForRepair() {
-        refreshOutcomeUnknown = false
         credentialStore.clear()
         stateMachine.transition(DeviceState.NEEDS_REPAIRING)
     }

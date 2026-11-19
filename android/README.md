@@ -14,15 +14,24 @@ export ANDROID_HOME="$HOME/Library/Android/sdk"
 ```
 
 The debug API base URL defaults to `http://10.0.2.2:3000/api/v1` (emulator host).
-Override it at build time for a real device or local backend:
+Override it for a real device/local backend:
 
 ```bash
 ./gradlew :app:assembleDebug \
-  -PSTUDYONTV_API_BASE_URL=http://192.168.1.10:3000/api/v1
+  -PSTUDYONTV_DEBUG_API_BASE_URL=http://192.168.1.10:3000/api/v1
 ```
 
-`usesCleartextTraffic` is enabled only for local development. Production must
-use HTTPS and remove that manifest setting.
+Release builds require HTTPS. The release base URL defaults to a placeholder and
+can be configured only with an HTTPS value:
+
+```bash
+./gradlew :app:assembleRelease \
+  -PSTUDYONTV_RELEASE_API_BASE_URL=https://api.example.com/api/v1
+```
+
+Non-HTTPS release URLs fail Gradle configuration. The main manifest forbids
+cleartext; only `src/debug` enables cleartext plus a debug network security
+config. There is no TLS bypass or trust-all code.
 
 ## Device flow
 
@@ -32,11 +41,14 @@ use HTTPS and remove that manifest setting.
 3. The parent mini-program confirms the code with its own parent token.
 4. The user taps "小程序已确认，连接设备"; the app signs the canonical payload
    with Android Keystore and calls `/devices/pairing/exchange`.
-5. Access/refresh tokens are saved atomically in app-private SharedPreferences.
-   The P-256 private key stays in Android Keystore.
-6. Heartbeat runs every 60 seconds while the app is active; refresh uses the
-   independent refresh endpoint. A 401 after refresh clears local credentials
-   and moves to `NEEDS_REPAIRING`.
+5. Access/refresh tokens, expiry and Refresh state are serialized into one
+   credential record, encrypted with AES-256-GCM using an Android Keystore key,
+   and written in one SharedPreferences commit. The P-256 private key stays in
+   Android Keystore.
+6. Heartbeat runs every 60 seconds while the app is active. A refresh first
+   persists `IN_FLIGHT`; only after a new token and `READY` are atomically
+   stored is success reported. Timeout keeps `IN_FLIGHT`; on restart it becomes
+   `RECOVERY_REQUIRED` and requires re-pairing instead of replaying the old token.
 
 ## Tests
 
@@ -46,7 +58,8 @@ use HTTPS and remove that manifest setting.
 ```
 
 - JVM tests cover Base64URL, P-256 JWK coordinates, canonical signature payload,
-  DER ECDSA signature shape, credential/state flows and refresh/network/401 cases.
+  DER ECDSA signature shape, credential/state flows, refresh persistence,
+  AES-GCM tamper detection and legacy plaintext migration.
 - `app/src/androidTest/.../AndroidKeystoreDeviceKeyManagerTest.kt` is an
   instrumented test and requires a device/emulator.
 - `DeviceApiIntegrationTest` runs only when a real DEV-01 backend is available:
@@ -73,9 +86,15 @@ node --experimental-strip-types android/tools/verify-device-vector.mjs
 ## Security notes
 
 - Private key: Android Keystore `studyontv_device_identity_v1`, non-exportable.
-- Tokens: app-private SharedPreferences; no token is written to logs.
+- Credential encryption key: Android Keystore
+  `studyontv_device_credentials_aes_v1`, AES-256-GCM, non-exportable.
+- Credential record is encrypted before persistence and authenticated on read;
+  tampering/missing key fails closed, with no plaintext fallback.
+- Access/refresh tokens and Refresh state are never written to logs.
 - `DeviceCredentialStore` binds credentials to the public-key fingerprint.
 - Missing/mismatched key clears credentials and requires re-pairing.
-- Refresh timeout is treated as ambiguous and is not automatically replayed;
-  a new refresh attempt is blocked until re-pair/app restart. See the DEV-02
+- Backup is disabled (`allowBackup=false`) and the credential SharedPreferences
+  file is explicitly excluded by backup/data-extraction rules.
+- Refresh timeout keeps `IN_FLIGHT`; process restart marks it
+  `RECOVERY_REQUIRED`, blocking replay until a new pairing. See the R1-R3 fix
   report for residual risk.

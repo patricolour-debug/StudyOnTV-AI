@@ -32,7 +32,13 @@ class DevicePairingRepository(
         model: String?,
         appVersion: String,
     ): PairingSession {
-        check(credentialStore.load() == null) { "device is already paired" }
+        val loaded = credentialStore.load()
+        check(
+            loaded !is CredentialLoadResult.Loaded ||
+                loaded.credentials.refreshState != RefreshState.READY,
+        ) {
+            "device is already paired"
+        }
         stateMachine.transition(DeviceState.PAIRING)
         val jwk = if (keyProvider.hasKey()) keyProvider.publicJwk() else keyProvider.createFreshKey()
         try {
@@ -59,6 +65,9 @@ class DevicePairingRepository(
             throw error
         } catch (error: DeviceHttpException) {
             stateMachine.transition(DeviceState.UNPAIRED)
+            throw error
+        } catch (error: RuntimeException) {
+            stateMachine.transition(DeviceState.NEEDS_REPAIRING)
             throw error
         }
     }
@@ -95,17 +104,26 @@ class DevicePairingRepository(
         } catch (error: DeviceHttpException) {
             stateMachine.transition(DeviceState.NEEDS_REPAIRING)
             throw error
-        } catch (error: IllegalStateException) {
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
             credentialStore.clear()
             stateMachine.transition(DeviceState.NEEDS_REPAIRING)
             throw error
         }
     }
 
-    /** Restores identity only when key and stored fingerprint still match. */
+    /** Restores identity only when key, fingerprint and refresh state are safe. */
     fun restore(): DeviceCredentials? {
-        val credentials = credentialStore.load()
-        if (credentials == null) {
+        val loaded = when (val result = credentialStore.load()) {
+            CredentialLoadResult.Absent -> null
+            CredentialLoadResult.Corrupt -> {
+                stateMachine.transition(DeviceState.NEEDS_REPAIRING)
+                return null
+            }
+            is CredentialLoadResult.Loaded -> result.credentials
+        }
+        if (loaded == null) {
             stateMachine.transition(DeviceState.UNPAIRED)
             return null
         }
@@ -115,12 +133,31 @@ class DevicePairingRepository(
             return null
         }
         val fingerprint = runCatching { keyProvider.publicJwk().fingerprint() }.getOrNull()
-        if (fingerprint != credentials.keyFingerprint) {
+        if (fingerprint != loaded.keyFingerprint) {
             credentialStore.clear()
             stateMachine.transition(DeviceState.NEEDS_REPAIRING)
             return null
         }
-        stateMachine.transition(DeviceState.CONNECTED)
-        return credentials
+        when (loaded.refreshState) {
+            RefreshState.READY -> {
+                stateMachine.transition(DeviceState.CONNECTED)
+                return loaded
+            }
+            RefreshState.IN_FLIGHT -> {
+                // A process may have died while the refresh response was in
+                // flight. Never replay the old token; persist recovery state.
+                runCatching {
+                    credentialStore.save(
+                        loaded.copy(refreshState = RefreshState.RECOVERY_REQUIRED),
+                    )
+                }
+                stateMachine.transition(DeviceState.NEEDS_REPAIRING)
+                return null
+            }
+            RefreshState.RECOVERY_REQUIRED -> {
+                stateMachine.transition(DeviceState.NEEDS_REPAIRING)
+                return null
+            }
+        }
     }
 }
