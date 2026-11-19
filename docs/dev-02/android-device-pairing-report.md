@@ -124,7 +124,7 @@ POST /devices/me/heartbeat          401（撤销后）
 
 | 检查 | 结果 |
 | --- | --- |
-| `./gradlew :app:testDebugUnitTest` | ✅ 46 个 JVM 测试（含 1 个真实后端集成测试；无环境时该测试跳过） |
+| `./gradlew :app:testDebugUnitTest` | ✅ 54 个 JVM 测试（含 1 个真实后端集成测试；无环境时该测试跳过） |
 | `./gradlew :app:assembleDebug` | ✅ debug APK 构建成功 |
 | `./gradlew :app:assembleDebugAndroidTest` | ✅ 仪器测试 APK 构建成功（未执行，无设备） |
 | `node --experimental-strip-types android/tools/verify-device-vector.mjs` | ✅ 后端验签通过 |

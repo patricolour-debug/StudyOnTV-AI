@@ -4,6 +4,7 @@ import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
+import kotlinx.coroutines.CompletableDeferred
 import java.time.Instant
 
 class FakeKeyProvider(
@@ -41,15 +42,19 @@ class InMemoryCredentialStore(
     var value: DeviceCredentials? = null,
 ) : DeviceCredentialStore {
     var corrupt = false
+    var failLoad = false
     var failSave = false
     var failSaveAt: Int? = null
     var saveCount = 0
     var saveAttempts = 0
 
-    override fun load(): CredentialLoadResult = when {
-        corrupt -> CredentialLoadResult.Corrupt
-        value == null -> CredentialLoadResult.Absent
-        else -> CredentialLoadResult.Loaded(value!!)
+    override fun load(): CredentialLoadResult {
+        if (failLoad) throw IllegalStateException("load failed")
+        return when {
+            corrupt -> CredentialLoadResult.Corrupt
+            value == null -> CredentialLoadResult.Absent
+            else -> CredentialLoadResult.Loaded(value!!)
+        }
     }
 
     override fun save(credentials: DeviceCredentials) {
@@ -75,6 +80,12 @@ class FakeDeviceApi : DeviceApiClient {
     var refreshFailure: Exception? = null
     var exchangeFailure: Exception? = null
     var onRefresh: (() -> Unit)? = null
+    var refreshStarted = CompletableDeferred<Unit>()
+    var refreshGate: CompletableDeferred<Unit>? = null
+    var heartbeatStarted = CompletableDeferred<Unit>()
+    var heartbeatGate: CompletableDeferred<Unit>? = null
+    var lastHeartbeatAccessToken: String? = null
+    var lastRefreshToken: String? = null
 
     override suspend fun init(request: PairingInitRequest): PairingInitResponse {
         initRequest = request
@@ -108,13 +119,19 @@ class FakeDeviceApi : DeviceApiClient {
         appVersion: String,
     ): HeartbeatResponse {
         heartbeatCalls += 1
+        lastHeartbeatAccessToken = accessToken
+        heartbeatStarted.complete(Unit)
+        heartbeatGate?.await()
         heartbeatFailures.removeFirstOrNull()?.let { throw it }
         return HeartbeatResponse(DEVICE_ID, Instant.now().toString())
     }
 
     override suspend fun refresh(refreshToken: String): RefreshResponse {
         refreshCalls += 1
+        lastRefreshToken = refreshToken
         onRefresh?.invoke()
+        refreshStarted.complete(Unit)
+        refreshGate?.await()
         refreshFailure?.let { throw it }
         return RefreshResponse(
             accessToken = "new-access-token",

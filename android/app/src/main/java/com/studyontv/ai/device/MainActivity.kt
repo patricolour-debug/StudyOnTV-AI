@@ -106,8 +106,10 @@ class MainActivity : ComponentActivity() {
         val current = credentials
         if (current == null) return
         try {
-            credentials = authRepository.heartbeat(current, BuildConfig.VERSION_NAME)
+            credentials = authRepository.heartbeat(BuildConfig.VERSION_NAME)
             startHeartbeatLoop()
+        } catch (error: DeviceCredentialUnavailableException) {
+            message = "设备凭证不可用，需要重新配对"
         } catch (error: IOException) {
             message = "网络不可用，已保留本地设备凭证"
         } catch (error: DeviceHttpException) {
@@ -164,13 +166,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun sendHeartbeat() {
-        val current = credentials ?: return
-        if (busy) return
+        if (credentials == null || busy) return
         scope.launch {
             busy = true
             try {
-                credentials = authRepository.heartbeat(current, BuildConfig.VERSION_NAME)
+                credentials = authRepository.heartbeat(BuildConfig.VERSION_NAME)
                 message = "心跳成功"
+            } catch (error: DeviceRefreshRecoveryRequiredException) {
+                message = "Refresh 状态未确认，需要重新配对"
+            } catch (error: DeviceCredentialUnavailableException) {
+                message = "设备凭证不可用，需要重新配对"
             } catch (error: IOException) {
                 message = "网络不可用，心跳稍后重试"
             } catch (error: DeviceHttpException) {
@@ -186,15 +191,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshCredentials() {
-        val current = credentials ?: return
-        if (busy) return
+        if (credentials == null || busy) return
         scope.launch {
             busy = true
             try {
-                credentials = authRepository.refresh(current)
+                credentials = authRepository.refresh()
                 message = "设备凭证已刷新"
+            } catch (error: DeviceRefreshRecoveryRequiredException) {
+                message = "Refresh 结果无法确认，需要重新配对"
+            } catch (error: DeviceCredentialUnavailableException) {
+                message = "设备凭证不可用，需要重新配对"
             } catch (error: IOException) {
-                message = "网络不可用，保留旧凭证"
+                message = "网络不可用，设备进入恢复状态"
             } catch (error: DeviceHttpException) {
                 message = if (error.status == 401) {
                     "刷新凭证失效，需要重新配对"
@@ -215,9 +223,9 @@ class MainActivity : ComponentActivity() {
                 delay(DeviceConfig.HEARTBEAT_INTERVAL_MS)
                 val current = credentials ?: break
                 try {
-                    credentials = authRepository.heartbeat(current, BuildConfig.VERSION_NAME)
+                    credentials = authRepository.heartbeat(BuildConfig.VERSION_NAME)
                 } catch (_: IOException) {
-                    // Keep credentials and retry after the next interval.
+                    if (stateMachine.state.value == DeviceState.NEEDS_REPAIRING) break
                 } catch (_: DeviceHttpException) {
                     // 401 after refresh is handled by DeviceAuthRepository.
                     if (stateMachine.state.value == DeviceState.NEEDS_REPAIRING) break

@@ -1,5 +1,7 @@
 # DEV-02-R1～R3 安全修正报告
 
+> R2.1 的持久化状态强制校验见 `docs/dev-02/dev-02-r2-1-fix-report.md`；本文的 46 测试为 R1-R3 当时结果。
+
 ## 1. 修正前后 Git SHA
 
 - 修正开始前 HEAD：`b063b3881ca032d577c3fe2097db57c27f5ec471`

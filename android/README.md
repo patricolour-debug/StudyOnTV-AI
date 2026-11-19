@@ -45,7 +45,7 @@ config. There is no TLS bypass or trust-all code.
    credential record, encrypted with AES-256-GCM using an Android Keystore key,
    and written in one SharedPreferences commit. The P-256 private key stays in
    Android Keystore.
-6. Heartbeat runs every 60 seconds while the app is active. A refresh first
+6. `DeviceAuthRepository` re-reads the encrypted record under a repository mutex before every heartbeat/refresh; caller-held `READY` objects are never authoritative. A refresh first
    persists `IN_FLIGHT`; only after a new token and `READY` are atomically
    stored is success reported. Timeout keeps `IN_FLIGHT`; on restart it becomes
    `RECOVERY_REQUIRED` and requires re-pairing instead of replaying the old token.
