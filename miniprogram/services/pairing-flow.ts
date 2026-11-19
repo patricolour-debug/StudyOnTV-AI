@@ -77,10 +77,22 @@ export class PairingFlow {
     this.setState({ status: 'loading', message: '' });
     try {
       await this.auth.login();
-      return this.loadFamilies();
-    } catch (error) {
-      return this.handleError(error, '微信登录失败，请稍后重试');
+    } catch (_error) {
+      // wx.login / backend login failure is an authentication failure, not a
+      // family-list failure. Keep the login button available for a direct
+      // retry and do not call the family endpoint.
+      this.pairingCode = null;
+      return this.set({
+        status: 'unauthenticated',
+        families: [],
+        selectedFamily: null,
+        scanMatched: false,
+        message: '微信登录失败，请重新点击微信登录。',
+        canRetry: false,
+        deviceId: '',
+      });
     }
+    return this.loadFamilies();
   }
 
   async loadFamilies(): Promise<PairingState> {

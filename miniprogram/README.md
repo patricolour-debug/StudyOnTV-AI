@@ -8,7 +8,8 @@
 2. 项目目录选择本目录 `miniprogram/`。
 3. 将 `project.config.json` 中的 `appid` 替换为实际小程序 AppID；当前提交使用 `touristappid`，仅用于本地打开。
 4. 在“详情 → 本地设置”中确认已启用 TypeScript 编译（`useCompilerPlugins: ["typescript"]`）。
-5. 开发者工具开发阶段将 `urlCheck` 设为 false；正式体验版/生产必须配置 HTTPS 合法 request 域名。
+5. 仓库中的 `project.config.json` 默认 `setting.urlCheck: true`。只在本地开发者工具调试 `http://127.0.0.1` 测试后端时，临时在“详情 → 本地设置”取消“校验合法域名、web-view（业务域名）、TLS 版本以及 HTTPS 证书”；不要把这个临时关闭提交到仓库或用于体验版/正式版。
+6. 体验版和正式版必须使用 HTTPS，并在微信公众平台配置合法的 request 域名；不得通过关闭域名校验规避平台域名配置。
 
 ## API 配置
 
@@ -18,6 +19,7 @@
   - `trial` / `release` 必须把 `RELEASE_API_BASE_URL` 设置为实际 HTTPS 测试/生产域名；当前为空，未配置时页面会明确报错，不会静默使用示例域名。
 - 后端微信登录、家庭和 DEV-01 配对接口必须已部署并配置真实 AppID/AppSecret（AppSecret 只在后端）。
 - 微信公众平台需配置 request 合法域名。
+- 本地调试使用 HTTP 时仅能临时关闭开发者工具的域名校验；项目默认配置保持 `urlCheck: true`。
 
 ## 页面流程
 

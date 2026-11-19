@@ -54,13 +54,40 @@ describe('PairingFlow', () => {
     expect(state.families).toHaveLength(1);
   });
 
-  it('reports login failure without a backend family call', async () => {
+  it('returns to unauthenticated on login failure without a family call', async () => {
     const context = createFlow(OWNER_FAMILY, false);
     context.auth.loginError = new NetworkError();
     const state = await context.flow.login();
+    expect(state.status).toBe('unauthenticated');
+    expect(state.message).toContain('微信登录失败');
+    expect(state.families).toHaveLength(0);
+    expect(context.families.calls).toBe(0);
+  });
+
+  it('allows a direct login retry after login failure', async () => {
+    const context = createFlow(OWNER_FAMILY, false);
+    context.auth.loginError = new NetworkError();
+    expect((await context.flow.login()).status).toBe('unauthenticated');
+    context.auth.loginError = null;
+    context.families.families = [OWNER_FAMILY];
+
+    const retried = await context.flow.login();
+
+    expect(context.auth.loginCalls).toBe(2);
+    expect(context.families.calls).toBe(1);
+    expect(retried.status).toBe('ready');
+  });
+
+  it('keeps family-loading errors distinct from login failures', async () => {
+    const context = createFlow(OWNER_FAMILY, false);
+    context.families.error = new NetworkError();
+
+    const state = await context.flow.login();
+
+    expect(context.auth.loginCalls).toBe(1);
+    expect(context.families.calls).toBe(1);
     expect(state.status).toBe('error');
     expect(state.message).toContain('网络连接失败');
-    expect(context.families.calls).toBe(0);
   });
 
   it('shows no-family state for an empty family list', async () => {
