@@ -9,7 +9,8 @@
 - 审查修正前 HEAD：`c9413e20428ad079c40d37a44d8db135d8e76f5d`
 - 登录/域名修正提交：`87f7bd05f01f143b7b189dac0e77639fae6ab207`
 - 本次测试对应的代码/测试提交：`87f7bd05f01f143b7b189dac0e77639fae6ab207`
-- 最终报告对应 HEAD：`5b8d7eea48eb752b04716677f1ef3257882e7478`
+- 最终报告对应 HEAD（本次报告审查基线）：`7027b7ba3c32a0aaaf69d9f1b06f6e008fda4360`
+- 本报告文档提交紧随其后；实际 PR HEAD 以最终回复/PR 为准
 - PR：#23（https://github.com/patricolour-debug/StudyOnTV-AI/pull/23），保持 OPEN，未合并。
 - 未修改 `backend/`、Prisma、Android 工程或 DEV-01 配对协议。
 
@@ -146,10 +147,16 @@ Tests       24 passed (24)
 
 测试使用 `FakeTransport`/`FakeAuth`/`FakeFamilies`/`FakePairing`，属于 Mock 测试；不代表真实微信登录或真实设备配对。
 
+### 6.2 SHA 与 CI 对应关系
+
+- **自动化测试记录对应提交**：`87f7bd05f01f143b7b189dac0e77639fae6ab207`；24 个 JVM/Vitest 测试在该提交上执行通过。R2 本轮只修改报告，未在 `7027b7b` 重新执行本地 `npm test`；`7027b7b` 的 Miniprogram CI 会实际运行测试。
+- **最新 PR HEAD（报告审查基线）**：`7027b7ba3c32a0aaaf69d9f1b06f6e008fda4360`。
+- **最新 CI 对应 HEAD**：`7027b7ba3c32a0aaaf69d9f1b06f6e008fda4360`。
+
 CI：
 
-- Miniprogram CI（success，HEAD `5b8d7ee`）：https://github.com/patricolour-debug/StudyOnTV-AI/actions/runs/44469204184
-- Backend CI（success，HEAD `5b8d7ee`）：https://github.com/patricolour-debug/StudyOnTV-AI/actions/runs/44469204185
+- Miniprogram CI（success，HEAD `7027b7b`）：https://github.com/patricolour-debug/StudyOnTV-AI/actions/runs/44471027388
+- Backend CI（success，HEAD `7027b7b`）：https://github.com/patricolour-debug/StudyOnTV-AI/actions/runs/44471027607
 
 ## 6.1 本轮审查修正
 
@@ -188,6 +195,7 @@ Error: 需要重新登录
 | --- | --- |
 | 真实微信登录 | 未完成（无登录态、无真实 AppID/后端微信配置） |
 | 真实家庭列表 | 未完成（依赖真实登录） |
+| 微信开发者工具真实页面预览 | 未完成（开发者工具未登录，预览返回 `需要重新登录`） |
 | 微信开发者工具真实扫码 | 未完成（开发者工具未登录） |
 | 真机微信扫码 | 未完成（无真实 AppID/HTTPS request 域名） |
 | 小程序 confirm | 未完成（依赖真实登录/真机扫码） |
