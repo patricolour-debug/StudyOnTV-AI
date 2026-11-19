@@ -4,7 +4,8 @@
 
 - 分支：`feature/dev-02-android-device-pairing`
 - 修复前 HEAD：`e470c717c9897296bcac01326d24b1adb6d75a4e`
-- 修复提交：本报告提交前的实现提交（最终 SHA 见最终回复/PR #22）
+- 修复提交：`092c7a56423b6b8192e411a118c9429fe80cedad`
+- 后续仅追加本报告/文档提交；最终 PR HEAD 见最终回复。
 - PR：#22，保持 OPEN，未合并
 - 后端改动：**无**。`backend/` diff 为空。
 
