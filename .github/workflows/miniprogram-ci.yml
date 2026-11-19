@@ -1,0 +1,36 @@
+name: Miniprogram CI
+
+on:
+  pull_request:
+    paths:
+      - 'miniprogram/**'
+      - '.github/workflows/miniprogram-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  miniprogram:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: miniprogram/package-lock.json
+
+      - name: Install test dependencies
+        working-directory: miniprogram
+        run: npm ci --no-audit --no-fund
+
+      - name: TypeScript typecheck
+        working-directory: miniprogram
+        run: npm run typecheck
+
+      - name: Unit tests
+        working-directory: miniprogram
+        run: npm test

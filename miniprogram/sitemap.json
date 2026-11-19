@@ -1,0 +1,9 @@
+{
+  "desc": "StudyOnTV AI device pairing sitemap",
+  "rules": [
+    {
+      "action": "allow",
+      "page": "pages/device-pairing/index"
+    }
+  ]
+}
