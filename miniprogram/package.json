@@ -1,0 +1,17 @@
+{
+  "name": "studyontv-miniprogram-pairing",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "StudyOnTV AI minimal device-pairing mini program",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^6.0.2",
+    "vitest": "^4.1.2"
+  }
+}

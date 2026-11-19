@@ -1,0 +1,91 @@
+<view class="page">
+  <view class="hero">
+    <view class="brand">StudyOnTV AI</view>
+    <view class="title">设备配对</view>
+    <view class="subtitle">将 Android 学习设备安全绑定到当前家庭</view>
+  </view>
+
+  <view wx:if="{{status === 'loading'}}" class="card center">
+    <view class="loading-dot"></view>
+    <text>正在加载…</text>
+  </view>
+
+  <view wx:if="{{status === 'unauthenticated'}}" class="card">
+    <view class="card-title">微信登录</view>
+    <view class="muted">登录后才能查看家庭并确认设备绑定。</view>
+    <button class="primary" bindtap="onLogin" disabled="{{busy}}">微信登录</button>
+    <view class="privacy">我们仅使用微信登录标识建立你的家庭身份，不读取通讯录或聊天信息。</view>
+  </view>
+
+  <view wx:if="{{status === 'loadingFamilies'}}" class="card center">
+    <view class="loading-dot"></view>
+    <text>正在加载家庭…</text>
+  </view>
+
+  <view wx:if="{{status === 'noFamilies'}}" class="card">
+    <view class="card-title">尚未加入家庭</view>
+    <view class="muted">{{message}}</view>
+    <button class="secondary" bindtap="onReload" disabled="{{busy}}">刷新</button>
+  </view>
+
+  <view wx:if="{{status === 'ready' && families.length > 0}}" class="card">
+    <view class="card-title">选择家庭</view>
+    <view class="muted">只有家庭创建者或家长可以确认设备配对。</view>
+    <view wx:if="{{message}}" class="warning">{{message}}</view>
+    <view
+      wx:for="{{families}}"
+      wx:key="id"
+      class="family-row {{item.role === 'viewer' ? 'family-row-disabled' : ''}}"
+      data-id="{{item.id}}"
+      bindtap="onSelectFamily"
+    >
+      <view>
+        <view class="family-name">{{item.name}}</view>
+        <view class="family-role">{{item.roleLabel}}</view>
+      </view>
+      <view class="chevron">›</view>
+    </view>
+  </view>
+
+  <view wx:if="{{selectedFamily && (status === 'ready' || status === 'confirm')}}" class="card">
+    <view class="card-title">当前家庭</view>
+    <view class="family-name">{{selectedFamily.name}}</view>
+    <view class="family-role">{{selectedFamily.roleLabel}}</view>
+    <view wx:if="{{message}}" class="warning">{{message}}</view>
+
+    <block wx:if="{{status === 'ready'}}">
+      <button class="primary" bindtap="onScan" disabled="{{busy}}">扫描设备二维码</button>
+      <button class="text-button" bindtap="onSwitchFamily" disabled="{{busy}}">切换家庭</button>
+    </block>
+
+    <block wx:if="{{status === 'confirm'}}">
+      <view class="confirm-box">
+        <view class="confirm-title">确认绑定设备？</view>
+        <view class="muted">确认后，该 Android 设备将绑定到当前家庭。请确保这是你本人正在设置的设备。</view>
+        <view class="scan-ok">二维码已识别</view>
+      </view>
+      <button class="primary" bindtap="onConfirm" disabled="{{busy}}">确认绑定</button>
+      <button class="text-button" bindtap="onCancel" disabled="{{busy}}">取消</button>
+    </block>
+  </view>
+
+  <view wx:if="{{status === 'confirming'}}" class="card center">
+    <view class="loading-dot"></view>
+    <text>正在确认绑定…</text>
+  </view>
+
+  <view wx:if="{{status === 'success'}}" class="card">
+    <view class="success-mark">✓</view>
+    <view class="card-title">设备配对确认成功</view>
+    <view class="muted">家庭：{{selectedFamily.name}}</view>
+    <view class="muted">请返回 Android 设备，等待设备完成安全凭证交换。</view>
+    <button class="primary" bindtap="onReset">重新配对其他设备</button>
+  </view>
+
+  <view wx:if="{{status === 'error'}}" class="card">
+    <view class="card-title">操作未完成</view>
+    <view class="error-message">{{message}}</view>
+    <button wx:if="{{canRetry}}" class="secondary" bindtap="onRetry" disabled="{{busy}}">重试</button>
+    <button class="text-button" bindtap="onReload" disabled="{{busy}}">返回家庭列表</button>
+  </view>
+</view>

@@ -1,0 +1,202 @@
+# MINIPROGRAM-PAIR-01 开发报告
+
+## 1. 开发分支与基线
+
+- 仓库：`patricolour-debug/StudyOnTV-AI`
+- 基线：`main`
+- 基线 SHA：`90c680b5ea9824bcd97a1eee7bd0a0c512e69df4`
+- 开发分支：`feature/miniprogram-pairing-01`
+- PR：待创建（完成后提供链接）；未合并。
+- 未修改 `backend/`、Prisma、Android 工程或 DEV-01 配对协议。
+
+## 2. 实际新增文件
+
+**小程序工程/配置**
+
+- `miniprogram/app.ts`
+- `miniprogram/app.json`
+- `miniprogram/app.wxss`
+- `miniprogram/project.config.json`
+- `miniprogram/sitemap.json`
+- `miniprogram/tsconfig.json`
+- `miniprogram/package.json`
+- `miniprogram/package-lock.json`
+- `miniprogram/.gitignore`
+
+**页面**
+
+- `miniprogram/pages/device-pairing/index.ts`
+- `miniprogram/pages/device-pairing/index.wxml`
+- `miniprogram/pages/device-pairing/index.wxss`
+- `miniprogram/pages/device-pairing/index.json`
+
+**服务/状态/工具**
+
+- `miniprogram/services/api-client.ts`
+- `miniprogram/services/auth-service.ts`
+- `miniprogram/services/family-service.ts`
+- `miniprogram/services/device-pairing-service.ts`
+- `miniprogram/services/pairing-flow.ts`
+- `miniprogram/utils/storage.ts`
+- `miniprogram/utils/validation.ts`
+- `miniprogram/utils/permissions.ts`
+- `miniprogram/config/environment.ts`
+- `miniprogram/types/api.ts`
+- `miniprogram/types/auth.ts`
+- `miniprogram/types/family.ts`
+- `miniprogram/types/device.ts`
+- `miniprogram/types/wx.d.ts`
+
+**测试/文档**
+
+- `miniprogram/tests/auth-service.test.ts`
+- `miniprogram/tests/pairing-flow.test.ts`
+- `miniprogram/tests/helpers.ts`
+- `miniprogram/vitest.config.ts`
+- `miniprogram/README.md`
+- `docs/miniprogram/miniprogram-pairing-01-report.md`
+
+## 3. 页面功能
+
+`pages/device-pairing/index` 覆盖：
+
+- 未登录：微信登录按钮、隐私提示。
+- 登录中/家庭加载中：加载状态。
+- 无家庭：明确提示当前账号未加入家庭，不开发家庭管理。
+- 有家庭：显示家庭列表、角色标签；owner/parent 可选择，viewer 显示不可确认提示。
+- 已选家庭：显示家庭名、角色、扫码按钮、切换家庭。
+- 扫码成功：先进入二次确认，不立即提交；显示“确认绑定设备？”和家庭名，不伪造设备型号。
+- 确认中：按钮防重复、页面 loading。
+- 成功：显示 confirmed 和“请返回 Android 设备，等待设备完成安全凭证交换”，明确不等于 Android 已完成 exchange。
+- 失败：按 400/401/403/404/429/5xx/网络映射为安全中文提示，不展示后端堆栈、Token 或内部异常。
+- 扫码取消：不报错。
+
+## 4. API 对接
+
+| 功能 | 调用 |
+| --- | --- |
+| 微信登录 | `POST /api/v1/auth/wechat-login`，body `{code}` |
+| 家庭列表 | `GET /api/v1/families/current`，Bearer |
+| 配对确认 | `POST /api/v1/devices/pairing/confirm?family_id=...`，Bearer，body `{pairing_code}` |
+| Token 刷新 | `POST /api/v1/auth/refresh`，body `{refresh_token}` |
+
+API Base URL 由 `config/environment.ts` 提供：
+
+- `develop`：`http://127.0.0.1:3000/api/v1`，用于开发者工具本地联调。
+- `trial`/`release`：`RELEASE_API_BASE_URL` 当前为空，必须替换为实际 HTTPS 测试/生产域名；未配置时页面明确报错，不使用示例域名静默运行。
+
+## 5. 认证与安全
+
+- `access_token`/`refresh_token`/过期时间保存在小程序本地存储；不打印 Token。
+- 业务请求统一加 `Authorization: Bearer`。
+- 401 时只刷新一次，并发 401 共享同一个 Refresh Promise。
+- Refresh 成功保存完整新 Token；失败清除登录态并要求重新登录。
+- 不实现多设备登录管理。
+- 扫码值是原始 `pairing_code`，不是 URL/JSON；校验长度 1–512、字符集 `[A-Za-z0-9_-]`。
+- 配对码只保存在 `PairingFlow` 内存中，不写本地永久存储、控制台或第三方。
+- 确认按钮在 `flow.confirming` 状态直接返回，防止重复提交。
+- 家庭权限服务端最终校验；前端 owner/parent 限制只是交互提示。
+- 未在源码中写 AppSecret、真实 AppID、用户/家庭 ID 或 Token。
+
+## 6. 自动化测试结果
+
+执行：
+
+```bash
+cd miniprogram
+npm install
+npm run typecheck
+npm test
+```
+
+结果：
+
+```text
+TypeScript typecheck: 通过（无输出错误）
+Vitest:
+Test Files  2 passed (2)
+Tests       22 passed (22)
+```
+
+覆盖：
+
+1. 登录成功并保存完整 Token。
+2. 登录失败不写入 Token。
+3. 空家庭列表。
+4. owner 家庭可选择。
+5. parent 家庭可选择。
+6. viewer 不可选择/不可确认。
+7. 扫码格式校验（空、空格、斜杠、超长、中文）。
+8. 无效配对码不调用后端。
+9. 有效扫码只进入确认页，不立即提交。
+10. 配对成功。
+11. 配对失败的安全错误映射。
+12. 401 后刷新并重试。
+13. Refresh 失败清除登录态。
+14. 并发 401 只刷新一次。
+15. 确认按钮防重复提交。
+
+测试使用 `FakeTransport`/`FakeAuth`/`FakeFamilies`/`FakePairing`，属于 Mock 测试；不代表真实微信登录或真实设备配对。
+
+## 7. 微信开发者工具测试
+
+实际执行：
+
+```text
+/Applications/wechatwebdevtools.app/Contents/MacOS/cli open \
+  --project .../StudyOnTV-AI/miniprogram
+✔ open
+```
+
+工程已被开发者工具打开，但当前开发者工具登录态为 `false`，且没有可用的真实小程序 AppID。执行预览：
+
+```text
+✔ Using AppID: touristappid
+✖ Uploading
+Error: 需要重新登录
+```
+
+因此：
+
+- **工程导入/打开：已执行成功。**
+- **TypeScript 类型检查：通过。**
+- **开发者工具编译/页面预览：未能验证**，被开发者工具登录态阻断。
+- 未将 touristappid 的结果描述为真实小程序编译成功。
+
+## 8. 真实微信/Android 联调状态
+
+| 项目 | 状态 |
+| --- | --- |
+| 真实微信登录 | 未完成（无登录态、无真实 AppID/后端微信配置） |
+| 真实家庭列表 | 未完成（依赖真实登录） |
+| 微信开发者工具真实扫码 | 未完成（开发者工具未登录） |
+| 真机微信扫码 | 未完成（无真实 AppID/HTTPS request 域名） |
+| 小程序 confirm | 未完成（依赖真实登录/真机扫码） |
+| Android exchange → CONNECTED | 未完成（依赖上述真实链路） |
+| Heartbeat 验证 | 未完成 |
+
+没有把 Mock 的 confirm 结果描述为真实设备配对成功。
+
+## 9. 缺失前置条件
+
+1. 微信公众平台小程序 AppID 和开发者权限/登录。
+2. 微信开发者工具登录。
+3. 真实后端微信登录凭据（AppID/AppSecret，只在服务端配置）。
+4. 已备案并配置到微信平台的 HTTPS request 合法域名。
+5. 可用于测试的专用家庭、用户和设备。
+6. 若要完成 Android exchange，需要 Android 设备端与同一后端联调。
+
+## 10. 已知问题与风险
+
+- 小程序 Token 存储在微信本地存储，属于平台提供的能力；没有额外加密层。
+- `develop` 使用 HTTP 本地地址，`urlCheck` 在 `project.config.json` 中关闭；正式体验版/生产必须使用 HTTPS 合法域名。
+- `touristappid` 只能用于本地打开，不能用于真实登录/扫码/发布。
+- `RELEASE_API_BASE_URL` 为空是刻意设计，避免提交伪造生产域名；部署前必须配置。
+- 没有实现家庭创建/加入；无家庭用户只看到提示。
+- 微信开发者工具与真机能力不同，真机扫码、相机权限和 request 域名仍需真机验证。
+- 没有实际验证 Android 端二维码（本任务边界是 miniprogram，未修改 Android）。
+
+## 11. 是否具备 MINIPROGRAM-PAIR-01 完成条件
+
+代码开发、类型检查、自动化测试和工程导入已完成。  
+但真实微信登录、开发者工具真实扫码、真机配对和 Android exchange **未完成**，因此不能宣称全链路验收完成。等待代码审查和真实微信/设备环境配置后补测。
