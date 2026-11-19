@@ -8,7 +8,8 @@
 - 开发分支：`feature/miniprogram-pairing-01`
 - 审查修正前 HEAD：`c9413e20428ad079c40d37a44d8db135d8e76f5d`
 - 登录/域名修正提交：`87f7bd05f01f143b7b189dac0e77639fae6ab207`
-- 审查修正 CI 验证提交：`d498ae8c0e16af52db4d6c492b7bf9568a3469e8`（最终文档提交随其后）
+- 本次测试对应的代码/测试提交：`87f7bd05f01f143b7b189dac0e77639fae6ab207`
+- 最终报告对应 HEAD：`5b8d7eea48eb752b04716677f1ef3257882e7478`
 - PR：#23（https://github.com/patricolour-debug/StudyOnTV-AI/pull/23），保持 OPEN，未合并。
 - 未修改 `backend/`、Prisma、Android 工程或 DEV-01 配对协议。
 
@@ -147,8 +148,8 @@ Tests       24 passed (24)
 
 CI：
 
-- Miniprogram CI（success）：https://github.com/patricolour-debug/StudyOnTV-AI/actions/runs/44468843356
-- Backend CI（success，确认未影响 DEV-01）：https://github.com/patricolour-debug/StudyOnTV-AI/actions/runs/44468843345
+- Miniprogram CI（success，HEAD `5b8d7ee`）：https://github.com/patricolour-debug/StudyOnTV-AI/actions/runs/44469204184
+- Backend CI（success，HEAD `5b8d7ee`）：https://github.com/patricolour-debug/StudyOnTV-AI/actions/runs/44469204185
 
 ## 6.1 本轮审查修正
 
