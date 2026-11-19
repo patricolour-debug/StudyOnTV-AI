@@ -8,10 +8,14 @@
 - 开发分支：`feature/miniprogram-pairing-01`
 - 审查修正前 HEAD：`c9413e20428ad079c40d37a44d8db135d8e76f5d`
 - 登录/域名修正提交：`87f7bd05f01f143b7b189dac0e77639fae6ab207`
-- 本次测试对应的代码/测试提交：`87f7bd05f01f143b7b189dac0e77639fae6ab207`
-- 最终报告对应 HEAD（本次报告审查基线）：`7027b7ba3c32a0aaaf69d9f1b06f6e008fda4360`
-- 本报告文档提交紧随其后；实际 PR HEAD 以最终回复/PR 为准
-- PR：#23（https://github.com/patricolour-debug/StudyOnTV-AI/pull/23），保持 OPEN，未合并。
+- 本次自动化测试记录对应代码/测试提交：`87f7bd05f01f143b7b189dac0e77639fae6ab207`
+- PR 最终 HEAD：`78e52de917c9f2d1dc883bda2c8fb21c5969892d`
+- PR：#23（https://github.com/patricolour-debug/StudyOnTV-AI/pull/23）
+- PR 状态：**CLOSED / MERGED**
+- 合并时间：2026-11-19
+- Merge Commit：`2b731937562e9f7d07d451d6d4cf453a8563da3a`
+- 合并目标：`main`
+- 本次 PAIR-02 文档核查时的 main HEAD：`2b731937562e9f7d07d451d6d4cf453a8563da3a`
 - 未修改 `backend/`、Prisma、Android 工程或 DEV-01 配对协议。
 
 ## 2. 实际新增文件
@@ -149,14 +153,14 @@ Tests       24 passed (24)
 
 ### 6.2 SHA 与 CI 对应关系
 
-- **自动化测试记录对应提交**：`87f7bd05f01f143b7b189dac0e77639fae6ab207`；24 个 JVM/Vitest 测试在该提交上执行通过。R2 本轮只修改报告，未在 `7027b7b` 重新执行本地 `npm test`；`7027b7b` 的 Miniprogram CI 会实际运行测试。
-- **最新 PR HEAD（报告审查基线）**：`7027b7ba3c32a0aaaf69d9f1b06f6e008fda4360`。
-- **最新 CI 对应 HEAD**：`7027b7ba3c32a0aaaf69d9f1b06f6e008fda4360`。
-
-CI：
-
-- Miniprogram CI（success，HEAD `7027b7b`）：https://github.com/patricolour-debug/StudyOnTV-AI/actions/runs/44471027388
-- Backend CI（success，HEAD `7027b7b`）：https://github.com/patricolour-debug/StudyOnTV-AI/actions/runs/44471027607
+- **自动化测试历史记录对应提交**：`87f7bd05f01f143b7b189dac0e77639fae6ab207`；24 个 Vitest 测试在该提交上执行通过。
+- **PAIR-02 在 main `2b73193` 上重新执行**：小程序 `npm ci`、typecheck、24 个 Vitest 测试通过；后端 `npm test` 258 个测试通过，`npm run build` 通过（详见 `miniprogram-pair-02-integration-readiness.md`）。
+- **PR 最终 HEAD**：`78e52de917c9f2d1dc883bda2c8fb21c5969892d`。
+- **合并提交**：`2b731937562e9f7d07d451d6d4cf453a8563da3a`。
+- **PR 最终 HEAD CI**：
+  - Miniprogram CI（success，HEAD `78e52de`）：https://github.com/patricolour-debug/StudyOnTV-AI/actions/runs/44471931684
+  - Backend CI（success，HEAD `78e52de`）：https://github.com/patricolour-debug/StudyOnTV-AI/actions/runs/44471931637
+- **合并提交后 CI**：Backend CI（success，HEAD `2b73193`）https://github.com/patricolour-debug/StudyOnTV-AI/actions/runs/44472930731；Miniprogram CI 只配置了 `pull_request`，合并提交没有单独运行 Miniprogram CI。
 
 ## 6.1 本轮审查修正
 
@@ -174,44 +178,43 @@ CI：
 ✔ open
 ```
 
-工程已被开发者工具打开，但当前开发者工具登录态为 `false`，且没有可用的真实小程序 AppID。执行预览：
+本次 PAIR-02 核查结果：
 
-```text
-✔ Using AppID: touristappid
-✖ Uploading
-Error: 需要重新登录
-```
-
-因此：
-
-- **工程导入/打开：已执行成功。**
-- **TypeScript 类型检查：通过。**
-- **开发者工具编译/页面预览：未能验证**，被开发者工具登录态阻断。
+- 工程导入/打开：已执行成功。
+- 微信开发者工具 CLI 登录：`islogin` 返回 `true`，已登录。
+- 项目 AppID：仍为 `touristappid`。
+- TypeScript 类型检查：通过。
+- **真实 AppID 的开发者工具编译/页面预览：未完成**。原因是缺少真实小程序 AppID；开发者工具 CLI 登录状态已确认；`touristappid` 仅用于本地打开，不能替代真实小程序预览。
 - 未将 touristappid 的结果描述为真实小程序编译成功。
 
 ## 8. 真实微信/Android 联调状态
 
-| 项目 | 状态 |
+| 项目 | 当前状态 |
 | --- | --- |
-| 真实微信登录 | 未完成（无登录态、无真实 AppID/后端微信配置） |
+| 小程序代码开发 | 已完成 |
+| PR #23 合并 | 已完成（Merge Commit `2b73193`） |
+| 自动化测试 | 已有通过记录（24 个 Vitest；PAIR-02 在 main `2b73193` 重新执行通过） |
+| 微信开发者工具 CLI 登录 | 已登录 |
+| 真实微信登录 | 未完成（无真实 AppID/后端微信配置） |
 | 真实家庭列表 | 未完成（依赖真实登录） |
-| 微信开发者工具真实页面预览 | 未完成（开发者工具未登录，预览返回 `需要重新登录`） |
-| 微信开发者工具真实扫码 | 未完成（开发者工具未登录） |
+| 微信开发者工具真实页面预览 | 未完成（项目仍为 touristappid，无真实 AppID） |
+| 微信开发者工具真实扫码 | 未完成（无真实 AppID/合法域名） |
 | 真机微信扫码 | 未完成（无真实 AppID/HTTPS request 域名） |
+| 后端真实微信登录 | 待环境配置与联调 |
 | 小程序 confirm | 未完成（依赖真实登录/真机扫码） |
-| Android exchange → CONNECTED | 未完成（依赖上述真实链路） |
+| Android exchange | 未完成（依赖上述真实链路） |
+| Android CONNECTED | 未完成 |
 | Heartbeat 验证 | 未完成 |
 
 没有把 Mock 的 confirm 结果描述为真实设备配对成功。
 
 ## 9. 缺失前置条件
 
-1. 微信公众平台小程序 AppID 和开发者权限/登录。
-2. 微信开发者工具登录。
-3. 真实后端微信登录凭据（AppID/AppSecret，只在服务端配置）。
-4. 已备案并配置到微信平台的 HTTPS request 合法域名。
-5. 可用于测试的专用家庭、用户和设备。
-6. 若要完成 Android exchange，需要 Android 设备端与同一后端联调。
+1. 微信公众平台小程序 AppID 和开发者权限。
+2. 真实后端微信登录凭据（AppID/AppSecret，只在服务端配置）。
+3. 已备案并配置到微信平台的 HTTPS request 合法域名。
+4. 可用于测试的专用家庭、用户和设备。
+5. 若要完成 Android exchange，需要 Android 设备端与同一后端联调。
 
 ## 10. 已知问题与风险
 
@@ -227,4 +230,4 @@ Error: 需要重新登录
 ## 11. 是否具备 MINIPROGRAM-PAIR-01 完成条件
 
 代码开发、类型检查、自动化测试和工程导入已完成。
-但真实微信登录、开发者工具真实扫码、真机配对和 Android exchange **未完成**，因此不能宣称全链路验收完成。等待代码审查和真实微信/设备环境配置后补测。
+PR #23 已合并，但真实微信登录、开发者工具真实页面预览、真机扫码、小程序真实 confirm、Android exchange/CONNECTED 和 Heartbeat **仍未完成**，因此不能宣称全链路验收完成。等待真实微信/服务端环境配置后补测；Mock 测试不代表真实配对验收。联调准备状态见 `docs/miniprogram/miniprogram-pair-02-integration-readiness.md`。

@@ -2,6 +2,17 @@
 
 本工程只实现 Android 设备配对确认，不包含家庭管理、儿童管理、AI 出题、学习任务等业务。
 
+## 当前状态
+
+- 代码已通过 PR #23 合并到 `main`（Merge Commit `2b731937562e9f7d07d451d6d4cf453a8563da3a`）。
+- 当前工程使用 `touristappid`，仅用于本地导入/打开，不代表真实小程序 AppID。
+- 真实微信登录、真实 AppID 编译预览、真机扫码和 Android exchange 全链路仍未完成；当前处于真实环境联调准备阶段（详见 `../docs/miniprogram/miniprogram-pair-02-integration-readiness.md`）。
+- 真实微信登录需要真实 AppID、微信公众平台权限和后端 AppSecret 配置。
+- 体验版/正式版必须使用 HTTPS，并在微信公众平台配置 request 合法域名。
+- AppSecret 只能保存在后端，不能写入小程序源码、配置或 Git。
+- Token 当前保存于微信本地存储，没有额外加密层，这是已知风险；不得将 Mock 测试描述为真实微信联调。
+
+
 ## 导入微信开发者工具
 
 1. 打开微信开发者工具，选择“导入项目”。
