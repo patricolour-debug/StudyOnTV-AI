@@ -6,7 +6,8 @@
 - 基线：`main`
 - 基线 SHA：`90c680b5ea9824bcd97a1eee7bd0a0c512e69df4`
 - 开发分支：`feature/miniprogram-pairing-01`
-- PR：待创建（完成后提供链接）；未合并。
+- 当前提交：`579a4f76f90e7deec17568c0e776028f53b0c8b1`
+- PR：#23（https://github.com/patricolour-debug/StudyOnTV-AI/pull/23），保持 OPEN，未合并。
 - 未修改 `backend/`、Prisma、Android 工程或 DEV-01 配对协议。
 
 ## 2. 实际新增文件
@@ -138,6 +139,11 @@ Tests       22 passed (22)
 
 测试使用 `FakeTransport`/`FakeAuth`/`FakeFamilies`/`FakePairing`，属于 Mock 测试；不代表真实微信登录或真实设备配对。
 
+CI：
+
+- Miniprogram CI（success）：https://github.com/patricolour-debug/StudyOnTV-AI/actions/runs/44465789851
+- Backend CI（success，确认未影响 DEV-01）：https://github.com/patricolour-debug/StudyOnTV-AI/actions/runs/44465789763
+
 ## 7. 微信开发者工具测试
 
 实际执行：
@@ -198,5 +204,5 @@ Error: 需要重新登录
 
 ## 11. 是否具备 MINIPROGRAM-PAIR-01 完成条件
 
-代码开发、类型检查、自动化测试和工程导入已完成。  
+代码开发、类型检查、自动化测试和工程导入已完成。
 但真实微信登录、开发者工具真实扫码、真机配对和 Android exchange **未完成**，因此不能宣称全链路验收完成。等待代码审查和真实微信/设备环境配置后补测。
